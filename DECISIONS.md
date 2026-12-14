@@ -33,3 +33,14 @@ Choices made where the build plan was silent or had to bend.
 - Each map has a fifth hider spawn and an extra closed room for the seeker: closet (House), janitor's closet (School), security booth (Warehouse).
 - `check-maps` checks reachability on whole tiles because every player moves with the same 22 px box, which fits any 1-tile gap. It also checks that every disguisable prop can be reached to copy.
 - Counts: House 144 props / 14 disguisable types, School 202 / 15, Warehouse 146 / 13; every disguisable type has at least 4 copies.
+
+## Phase 4: Playable locally
+
+- The setup and results screens are DOM panels over thin Phaser scenes, so form controls, focus and text work natively and names are set with `textContent`.
+- Local play (`?dev=local`, dev builds only) uses a `BroadcastChannel` transport with the same interface the network uses. Options: `host=1`, `name`, `room`, `lag` (ms), `loss` (%), `relay=1` (5 Hz relay rates). Each tab keeps its seat across a reload through `sessionStorage`.
+- The host's own client runs through the same prediction path as guests (zero latency), so there is one client code path.
+- Your own character gets a small marker only on your screen; nobody else sees it, so it gives nothing away.
+- The whistle is sound only, positioned by distance and left/right pan, as the plan says; no visual ping.
+- Playwright drives Microsoft Edge (`channel: 'msedge'`) on Windows because Playwright's own Chromium download is not installed here; CI on Linux uses the bundled browser. Set `PROP_HUNT_BROWSER_CHANNEL` to override.
+- `window.propHunt` exposes the session for tests (host state, client). It holds nothing secret: the host already has the whole state.
+- The playtest pause was skipped because the user was away and asked me to keep deciding; four Playwright tests stand in for it (full Rotate match, guest leaving, disguise pixel match, lag 150 ms / loss 5%).

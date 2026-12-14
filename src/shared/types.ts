@@ -56,6 +56,7 @@ export type HostMessage =
   | ({ t: 'event' } & WireEvent)
   | { t: 'welcome'; settings: Settings; mapId: MapId; seat: number; names: Record<number, string>; phase: Phase }
   | { t: 'roster'; names: Record<number, string> }
+  | { t: 'setup' }
   | { t: 'ended'; message: string };
 
 export type WireEvent = { id: number } & GameEvent;

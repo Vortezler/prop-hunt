@@ -1,0 +1,268 @@
+import Phaser from 'phaser';
+import { MAP_H, MAP_W, TICK_HZ, TILE } from '../../shared/constants';
+import { propType } from '../../maps/props';
+import { nearestDisguise, type CompiledMap, type PropInstance } from '../../sim/world';
+import type { WireEvent } from '../../shared/types';
+import type { Session } from '../session';
+import { FLOOR_KEYS } from './Boot';
+import { playFound, playPhase, playReload, playShot, playWhistle } from '../audio';
+
+const VIEW_W = 30 * TILE; // about 30 x 17 tiles on screen
+const VIEW_H = 17 * TILE;
+const SPECTATOR_SPEED = 420;
+
+interface PlayerSprites { body: Phaser.GameObjects.Image; gun: Phaser.GameObjects.Image }
+
+export class Match extends Phaser.Scene {
+  private session!: Session;
+  private mapId = '';
+  private floor?: Phaser.GameObjects.RenderTexture;
+  private props: Phaser.GameObjects.Image[] = [];
+  private sprites = new Map<number, PlayerSprites>();
+  private fx!: Phaser.GameObjects.Graphics;
+  private highlight!: Phaser.GameObjects.Graphics;
+  private marker!: Phaser.GameObjects.Triangle;
+  private accum = 0;
+  private camX = 0; private camY = 0;
+  private target: PropInstance | null = null;
+  private tracers: { x1: number; y1: number; x2: number; y2: number; hit: string; until: number }[] = [];
+  private lastPhase = '';
+
+  constructor() { super('Match'); }
+
+  create() {
+    this.session = this.registry.get('session') as Session;
+    this.sprites.clear();
+    this.props = [];
+    this.mapId = '';
+    this.fx = this.add.graphics().setDepth(1e6);
+    this.highlight = this.add.graphics().setDepth(1e6 - 1);
+    this.marker = this.add.triangle(0, 0, 0, 0, 10, 0, 5, 7, 0xffe066).setDepth(1e6 + 1).setVisible(false);
+    this.cameras.main.setBackgroundColor('#0d0e12');
+    this.cameras.main.setBounds(0, 0, MAP_W * TILE, MAP_H * TILE);
+    this.cameras.main.roundPixels = true;
+    this.scale.on('resize', this.fit, this);
+    this.fit();
+    this.input.mouse?.disableContextMenu();
+    this.input.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
+      window.focus();
+      if (pointer.button === 0) this.tryShoot(pointer);
+    });
+    this.events.once('shutdown', () => this.scale.off('resize', this.fit, this));
+    this.game.events.emit('scene', 'Match');
+  }
+
+  private fit() {
+    const { width, height } = this.scale;
+    this.cameras.main.setZoom(Math.max(0.25, Math.min(width / VIEW_W, height / VIEW_H)));
+  }
+
+  private buildMap(map: CompiledMap) {
+    this.floor?.destroy();
+    for (const p of this.props) p.destroy();
+    this.props = [];
+    const rt = this.add.renderTexture(0, 0, MAP_W * 16, MAP_H * 16).setOrigin(0).setScale(2).setDepth(-10);
+    rt.beginDraw();
+    map.def.grid.forEach((row, y) => {
+      for (let x = 0; x < row.length; x++) rt.batchDrawFrame(FLOOR_KEYS[row[x]] ?? 'floor-wood', undefined, x * 16, y * 16);
+    });
+    rt.endDraw();
+    this.floor = rt;
+    for (const prop of map.props) {
+      const img = this.add.image(prop.x, prop.y, 'prop-' + prop.type.id).setScale(2);
+      img.setDepth(prop.y + prop.type.h * TILE / 2);
+      this.props.push(img);
+    }
+    this.mapId = map.id;
+  }
+
+  private spritesFor(seat: number): PlayerSprites {
+    let s = this.sprites.get(seat);
+    if (!s) {
+      s = {
+        body: this.add.image(0, 0, 'player' + ((seat - 1) % 6)).setScale(2),
+        gun: this.add.image(0, 0, 'pistol').setScale(2).setVisible(false),
+      };
+      this.sprites.set(seat, s);
+    }
+    return s;
+  }
+
+  private tryShoot(pointer: Phaser.Input.Pointer) {
+    const client = this.session.client;
+    if (!client) return;
+    const now = performance.now();
+    if (!client.canShoot(now)) return;
+    const [sx, sy] = client.selfDraw(0);
+    const world = this.cameras.main.getWorldPoint(pointer.x, pointer.y);
+    const aim = Math.atan2(world.y - sy, world.x - sx);
+    client.noteShot(now);
+    this.session.sendAction({ t: 'shoot', aim, id: Math.floor(now) });
+    // Muzzle flash right away; the host's shot event draws the real tracer.
+    this.tracers.push({ x1: sx, y1: sy, x2: sx + Math.cos(aim) * 22, y2: sy + Math.sin(aim) * 22, hit: 'flash', until: now + 60 });
+  }
+
+  update(_time: number, deltaMs: number) {
+    const client = this.session.client;
+    if (!client) return;
+    const dt = Math.min(deltaMs, 100) / 1000;
+    const now = performance.now();
+    const keys = this.session.keys;
+    if (this.mapId !== client.map.id) this.buildMap(client.map);
+
+    // Aim follows the mouse for the seeker.
+    const [selfX, selfY] = client.selfDraw(0);
+    const pointer = this.input.activePointer;
+    const world = this.cameras.main.getWorldPoint(pointer.x, pointer.y);
+    const aim = Math.atan2(world.y - selfY, world.x - selfX);
+
+    // Fixed 30 Hz input ticks with prediction.
+    this.accum += dt;
+    while (this.accum >= 1 / TICK_HZ) {
+      this.accum -= 1 / TICK_HZ;
+      this.session.sendInput(client.inputTick({ up: keys.up, down: keys.down, left: keys.left, right: keys.right, aim }));
+    }
+
+    const me = client.me();
+    const hider = !!me && me.r === 0;
+    const spectating = !!me && (!!me.f || !me.c) && client.phase !== 'matchEnd';
+    this.target = null;
+    if (hider && !me!.f && client.phase === 'hiding') {
+      this.target = nearestDisguise(client.map, client.x, client.y);
+      if (this.target && keys.take('KeyE')) this.session.sendAction({ t: 'disguise', propIndex: this.target.index });
+    } else keys.take('KeyE');
+    if (keys.take('KeyR') && client.isSeeker()) this.session.sendAction({ t: 'reload' });
+
+    this.drawPlayers(now, dt);
+    this.drawCamera(dt, spectating);
+    this.drawEffects(now);
+    this.handleEvents(client.drainEvents());
+
+    // HUD
+    let hint = '';
+    if (spectating) hint = me && !me.c ? '' : 'You were found. Spectating: WASD moves the camera. Hold Tab for scores.';
+    else if (client.phase === 'hiding' && hider) {
+      const current = me?.d ? propType(me.d).name : null;
+      hint = this.target ? `Press E to copy: ${this.target.type.name}` + (current ? ` (now: ${current})` : '')
+        : current ? `Disguised as ${current}. Find another object to switch.` : 'Walk up to a small object and press E to copy it.';
+    } else if (client.phase === 'seeking' && hider && me?.d) hint = `You are a ${propType(me.d).name}. Blend in!`;
+    else if (client.phase === 'seeking' && client.isSeeker()) hint = 'Click to shoot · R to reload · Hitting a real object costs 5 health';
+    this.session.overlay.update(client, { spectating, hint, scoreboard: keys.scoreboard || client.phase === 'roundEnd' });
+    if (client.phase !== this.lastPhase) {
+      if (this.lastPhase && client.phase !== 'matchEnd') playPhase();
+      this.lastPhase = client.phase;
+    }
+  }
+
+  private drawPlayers(now: number, dt: number) {
+    const client = this.session.client!;
+    const seen = new Set<number>();
+    for (const v of client.views(now, dt)) {
+      seen.add(v.seat);
+      const s = this.spritesFor(v.seat);
+      const visible = v.connected && !v.found && !v.hidden && client.phase !== 'lobby';
+      s.body.setVisible(visible);
+      s.gun.setVisible(visible && v.role === 'seeker');
+      if (!visible) continue;
+      if (v.disguise) {
+        const type = propType(v.disguise);
+        s.body.setTexture('prop-' + v.disguise).setFlipX(false);
+        s.body.setPosition(v.x, v.y).setDepth(v.y + type.h * TILE / 2);
+      } else {
+        s.body.setTexture('player' + ((v.seat - 1) % 6));
+        s.body.setFlipX(v.role === 'seeker' && Math.cos(v.aim) < 0);
+        s.body.setPosition(v.x, v.y).setDepth(v.y + TILE / 2);
+      }
+      if (v.role === 'seeker') {
+        s.gun.setPosition(v.x + Math.cos(v.aim) * 14, v.y + 4 + Math.sin(v.aim) * 14);
+        s.gun.setRotation(v.aim).setFlipY(Math.cos(v.aim) < 0).setDepth(v.y + TILE / 2 + 1);
+      }
+    }
+    for (const [seat, s] of this.sprites) if (!seen.has(seat)) { s.body.setVisible(false); s.gun.setVisible(false); }
+    // Own-screen marker only: other players never see it.
+    const me = client.me();
+    const [x, y] = client.selfDraw(0);
+    this.marker.setVisible(!!me && !me.f && me.c === 1 && !(client.isSeeker() && client.phase === 'hiding'));
+    this.marker.setPosition(x - 5, y - 30);
+    this.highlight.clear();
+    if (this.target) {
+      this.highlight.lineStyle(2, 0xffe066, 0.9);
+      this.highlight.strokeRect(this.target.x - 17, this.target.y - 17, 34, 34);
+    }
+  }
+
+  private drawCamera(dt: number, spectating: boolean) {
+    const client = this.session.client!;
+    const cam = this.cameras.main;
+    const keys = this.session.keys;
+    if (spectating) {
+      if (!this.camX && !this.camY) { this.camX = cam.midPoint.x; this.camY = cam.midPoint.y; }
+      const vx = (keys.right ? 1 : 0) - (keys.left ? 1 : 0), vy = (keys.down ? 1 : 0) - (keys.up ? 1 : 0);
+      this.camX = Phaser.Math.Clamp(this.camX + vx * SPECTATOR_SPEED * dt, 0, MAP_W * TILE);
+      this.camY = Phaser.Math.Clamp(this.camY + vy * SPECTATOR_SPEED * dt, 0, MAP_H * TILE);
+    } else {
+      [this.camX, this.camY] = client.selfDraw(0);
+    }
+    cam.centerOn(this.camX, this.camY);
+  }
+
+  private drawEffects(now: number) {
+    this.fx.clear();
+    this.tracers = this.tracers.filter(t => t.until > now);
+    for (const t of this.tracers) {
+      if (t.hit === 'flash') {
+        this.fx.fillStyle(0xfff1a8, 1);
+        this.fx.fillCircle(t.x2, t.y2, 5);
+        continue;
+      }
+      const alpha = Math.min(1, (t.until - now) / 200);
+      this.fx.lineStyle(2, 0xfff1a8, alpha);
+      this.fx.lineBetween(t.x1, t.y1, t.x2, t.y2);
+      const color = t.hit === 'hider' ? 0x6dff8a : t.hit === 'prop' ? 0xff6b5b : 0xcccccc;
+      this.fx.fillStyle(color, alpha);
+      this.fx.fillCircle(t.x2, t.y2, t.hit === 'hider' ? 7 : 4);
+    }
+  }
+
+  private listener() {
+    const cam = this.cameras.main;
+    return { x: cam.midPoint.x, y: cam.midPoint.y };
+  }
+
+  private handleEvents(events: WireEvent[]) {
+    const client = this.session.client!;
+    const listener = this.listener();
+    for (const ev of events) {
+      switch (ev.kind) {
+        case 'shot':
+          this.tracers.push({ ...ev, until: performance.now() + 250 });
+          playShot(listener, ev.x1, ev.y1);
+          if (ev.seat === client.seat && ev.hit === 'prop') this.session.overlay.showToast('That was a real object: −5 health', 1500);
+          break;
+        case 'found': {
+          const p = client.players.get(ev.seat);
+          const name = client.names[ev.seat] ?? 'A hider';
+          this.session.overlay.showToast(ev.seat === client.seat ? 'You were found!' : `${name} was found!`);
+          if (p) {
+            playFound(listener, p.x, p.y);
+            const text = this.add.text(p.x, p.y - 20, 'Found!', { fontFamily: 'system-ui', fontSize: '16px', color: '#6dff8a' })
+              .setOrigin(0.5).setDepth(1e6 + 2);
+            this.tweens.add({ targets: text, y: p.y - 60, alpha: 0, duration: 1200, onComplete: () => text.destroy() });
+          }
+          break;
+        }
+        case 'whistle':
+          playWhistle(listener, ev.x, ev.y);
+          if (ev.seat === client.seat) this.session.overlay.showToast('You whistled!', 1500);
+          break;
+        case 'reload':
+          if (ev.seat === client.seat) playReload();
+          break;
+        case 'phase':
+          if (ev.phase === 'seeking') this.session.overlay.showToast(client.isSeeker() ? 'Go find them!' : 'Seeker released! Disguises are locked.');
+          if (ev.phase === 'hiding') { this.camX = 0; this.camY = 0; }
+          break;
+      }
+    }
+  }
+}

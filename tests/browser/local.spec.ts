@@ -1,0 +1,194 @@
+import { expect, test, type Page } from '@playwright/test';
+
+// Three local tabs (BroadcastChannel transport) play a Rotate match: one round on
+// each map. Test hooks on window.propHunt fast-forward timers on the host.
+const base = 'http://127.0.0.1:5178/prop-hunt/';
+
+async function open(page: Page, query: string) {
+  await page.goto(base + '?dev=local&' + query);
+  await expect(page.locator('.panel.setup')).toBeVisible();
+}
+
+async function host<T>(page: Page, fn: string): Promise<T> {
+  return page.evaluate(fn) as Promise<T>;
+}
+
+const skipTimer = `(() => { const s = window.propHunt; s.host.state.round.endsAt = s.host.state.now; })()`;
+
+async function waitPhase(page: Page, phase: string) {
+  await expect.poll(() => page.evaluate(() => (window as any).propHunt.client?.phase), { timeout: 15000 }).toBe(phase);
+}
+
+test('three tabs play a full Rotate match: found, survive, and health rounds', async ({ browser }) => {
+  const context = await browser.newContext();
+  const room = 'pw' + Date.now();
+  const [a, b, c] = [await context.newPage(), await context.newPage(), await context.newPage()];
+  await open(a, `host=1&room=${room}&name=Ana`);
+  await open(b, `room=${room}&name=Ben`);
+  await open(c, `room=${room}&name=Cy`);
+  await expect(a.locator('.roster li')).toHaveCount(3);
+  await a.selectOption('#setup-map', 'rotate');
+  await a.selectOption('#setup-length', 'short');
+  await a.click('#setup-start');
+  for (const page of [a, b, c]) await waitPhase(page, 'hiding');
+
+  // Round 1 (House): Ana seeks and finds both hiders.
+  expect(await host(a, `window.propHunt.host.state.round.map`)).toBe('house');
+  await host(a, skipTimer);
+  await waitPhase(b, 'seeking');
+  const found = await host<number>(a, `(async () => {
+    const s = window.propHunt; const st = s.host.state; const seeker = st.players.find(p => p.seat === 1);
+    let n = 0;
+    for (const seat of [2, 3]) {
+      const h = st.players.find(p => p.seat === seat);
+      seeker.x = h.x - 60; seeker.y = h.y;
+      st.lastShotAt = -1e9;
+      s.sendAction({ t: 'shoot', aim: 0, id: seat });
+      if (h.found) n++;
+    }
+    return n;
+  })()`);
+  expect(found).toBe(2);
+  await waitPhase(c, 'roundEnd');
+  await expect(b.locator('.banner')).toContainText('found everyone');
+
+  // Round 2 (School): Ben seeks, time runs out, hiders survive.
+  await host(a, skipTimer);
+  await waitPhase(b, 'hiding');
+  expect(await host(a, `window.propHunt.host.state.round.map`)).toBe('school');
+  expect(await host(a, `window.propHunt.host.state.round.seekerSeat`)).toBe(2);
+  await expect(b.locator('.blackout')).toBeVisible();
+  await host(a, skipTimer);
+  await waitPhase(a, 'seeking');
+  await host(a, skipTimer);
+  await waitPhase(c, 'roundEnd');
+  expect(await host(a, `window.propHunt.host.state.round.result`)).toBe('timer');
+
+  // Round 3 (Warehouse): Cy seeks and loses all health on real objects.
+  await host(a, skipTimer);
+  await waitPhase(c, 'hiding');
+  expect(await host(a, `window.propHunt.host.state.round.map`)).toBe('warehouse');
+  await host(a, skipTimer);
+  await waitPhase(c, 'seeking');
+  await host(a, `(() => {
+    const s = window.propHunt; const st = s.host.state; const seeker = st.players.find(p => p.seat === 3);
+    const map = st.maps(st.round.map);
+    const free = (x, y) => map.def.grid[y][x] !== '#' && !map.props.some(q => Math.floor(q.x / 32) === x && Math.floor(q.y / 32) === y);
+    const crate = map.props.find(p => p.type.id === 'crate' && free(Math.floor(p.x / 32) - 1, Math.floor(p.y / 32)));
+    seeker.x = crate.x - 32; seeker.y = crate.y;
+    for (const p of st.players) if (p.seat !== 3) { p.x = 50 * 32; p.y = 0; }
+    st.round.seekerHealth = 5;
+  })()`);
+  // Cy clicks toward the crate through their own page.
+  const shot = await c.evaluate(async () => {
+    const s = (window as any).propHunt;
+    s.sendAction({ t: 'shoot', aim: 0, id: 99 });
+    await new Promise(r => setTimeout(r, 400));
+    return s.client.round.hp;
+  });
+  expect(shot).toBe(0);
+  await waitPhase(a, 'roundEnd');
+  expect(await host(a, `window.propHunt.host.state.round.result`)).toBe('health');
+
+  // Match end: results on every tab.
+  await host(a, skipTimer);
+  for (const page of [a, b, c]) await expect(page.locator('.panel.results')).toBeVisible({ timeout: 10000 });
+  const scores = await host<number[]>(a, `window.propHunt.host.state.players.map(p => p.score)`);
+  // Ana: 2 finds + 2 bonus, then survived rounds 2 and 3 (+2, +2). Ben and Cy survive two rounds each.
+  expect(scores).toEqual([8, 2, 2]);
+  await context.close();
+});
+
+test('a guest leaving mid-round does not end the match', async ({ browser }) => {
+  const context = await browser.newContext();
+  const room = 'pw-leave' + Date.now();
+  const [a, b, c] = [await context.newPage(), await context.newPage(), await context.newPage()];
+  await open(a, `host=1&room=${room}&name=Ana`);
+  await open(b, `room=${room}&name=Ben`);
+  await open(c, `room=${room}&name=Cy`);
+  await expect(a.locator('.roster li')).toHaveCount(3);
+  await a.selectOption('#setup-length', 'short');
+  await a.click('#setup-start');
+  await waitPhase(c, 'hiding');
+  await c.close();
+  await expect.poll(() => host(a, `window.propHunt.host.state.players.find(p => p.seat === 3).connected`), { timeout: 15000 }).toBe(false);
+  expect(await host(a, `window.propHunt.host.state.phase`)).toBe('hiding');
+  await host(a, skipTimer);
+  await waitPhase(b, 'seeking');
+  await context.close();
+});
+
+test('a disguised hider looks identical to the real prop', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 960, height: 544 } });
+  const room = 'pw-look' + Date.now();
+  const [a, b] = [await context.newPage(), await context.newPage()];
+  await open(a, `host=1&room=${room}&name=Ana`);
+  await open(b, `room=${room}&name=Ben`);
+  await expect(a.locator('.roster li')).toHaveCount(2);
+  await a.selectOption('#setup-length', 'short');
+  await a.click('#setup-start');
+  await waitPhase(a, 'hiding');
+  // Put Ben, disguised as a box, on the tile right of a real box on the same floor, then start seeking.
+  const spot = await host<{ x: number; y: number }>(a, `(() => {
+    const s = window.propHunt; const st = s.host.state; const map = st.maps(st.round.map);
+    const box = map.props.find(p => p.type.id === 'box' && p.index > 3 && map.def.grid[Math.floor(p.y/32)][Math.floor(p.x/32)+1] === map.def.grid[Math.floor(p.y/32)][Math.floor(p.x/32)]
+      && !map.props.some(q => Math.abs(q.x - p.x - 32) < 20 && Math.abs(q.y - p.y) < 20));
+    const ben = st.players.find(p => p.seat === 2);
+    ben.x = box.x + 32; ben.y = box.y; ben.disguise = 'box';
+    const ana = st.players.find(p => p.seat === 1);
+    ana.x = box.x + 32; ana.y = box.y + 32 * 3;
+    st.round.endsAt = st.now;
+    return { x: box.x, y: box.y };
+  })()`);
+  await waitPhase(a, 'seeking');
+  await host(a, `(() => { const s = window.propHunt; const ana = s.host.state.players.find(p => p.seat === 1); s.client.x = ana.x; s.client.y = ana.y; })()`);
+  await a.waitForTimeout(800);
+  const view = () => a.evaluate(() => {
+    const scene = (window as any).propHunt['game'].scene.getScene('Match');
+    const v = scene.cameras.main.worldView;
+    return { x: v.x, y: v.y, zoom: scene.cameras.main.zoom };
+  });
+  expect((await view()).zoom).toBe(1);
+  // Poll until the view settles (interpolation, camera), then the two tiles must match exactly.
+  await expect.poll(async () => {
+    const cam = await view();
+    const clip = (wx: number) => ({ x: Math.round(wx - 16 - cam.x), y: Math.round(spot.y - 16 - cam.y), width: 32, height: 32 });
+    const real = await a.screenshot({ clip: clip(spot.x) });
+    const fake = await a.screenshot({ clip: clip(spot.x + 32) });
+    if (process.env.SAVE_SHOTS) {
+      const fs = await import('node:fs');
+      fs.writeFileSync('test-results/look-real.png', real);
+      fs.writeFileSync('test-results/look-fake.png', fake);
+      await a.screenshot({ path: 'test-results/look-full.png' });
+    }
+    return fake.equals(real);
+  }, { timeout: 5000 }).toBe(true);
+  await context.close();
+});
+
+test('guest movement stays smooth with 150 ms lag and 5% loss', async ({ browser }) => {
+  const context = await browser.newContext();
+  const room = 'lag' + Date.now();
+  const [a, b] = [await context.newPage(), await context.newPage()];
+  await open(a, `host=1&room=${room}&name=Ana&lag=150&loss=5`);
+  await open(b, `room=${room}&name=Ben&lag=150&loss=5`);
+  await expect(a.locator('.roster li')).toHaveCount(2);
+  await a.click('#setup-start');
+  await waitPhase(b, 'hiding');
+  await b.bringToFront();
+  const self = () => b.evaluate(() => { const c = (window as any).propHunt.client; return { x: c.x, y: c.y }; });
+  const start = await self();
+  await b.keyboard.down('KeyS');
+  const ys: number[] = [];
+  for (let i = 0; i < 12; i++) { await b.waitForTimeout(100); ys.push((await self()).y); }
+  await b.keyboard.up('KeyS');
+  // Predicted position never jumps backwards while moving.
+  for (let i = 1; i < ys.length; i++) expect(ys[i]).toBeGreaterThanOrEqual(ys[i - 1] - 0.5);
+  expect(ys[ys.length - 1]).toBeGreaterThan(start.y + 20);
+  // After settling, prediction agrees with the host.
+  await b.waitForTimeout(1000);
+  const mine = await self();
+  const server = await a.evaluate(() => { const p = (window as any).propHunt.host.state.players.find((q: any) => q.seat === 2); return { x: p.x, y: p.y }; });
+  expect(Math.abs(mine.y - server.y)).toBeLessThan(2);
+  expect(Math.abs(mine.x - server.x)).toBeLessThan(2);
+});
