@@ -13,8 +13,8 @@ html, body { margin: 0; height: 100%; background: #1b1d24; color: #eee; font: 15
 .panel .lead { font-size: 18px; }
 .panel .settings { display: grid; gap: 6px; margin: 12px 0; }
 .panel label { font-weight: 600; margin-top: 6px; }
-select, .button, .secondary { font: inherit; padding: 8px 12px; border-radius: 6px; }
-select { background: #262a35; color: #eee; border: 1px solid var(--line); }
+select, input, .button, .secondary { font: inherit; padding: 8px 12px; border-radius: 6px; }
+select, input { background: #262a35; color: #eee; border: 1px solid var(--line); }
 .button { background: var(--accent); color: #1b1d24; border: 0; font-weight: 700; cursor: pointer; margin-top: 10px; text-decoration: none; display: inline-block; }
 .button:disabled { opacity: 0.45; cursor: not-allowed; }
 .secondary { background: transparent; color: #eee; border: 1px solid var(--line); cursor: pointer; margin-top: 10px; }
@@ -51,3 +51,5 @@ tr.away { opacity: 0.5; }
 [hidden] { display: none !important; }
 .hud-relay { color: #f3c969; font-size: 12px; align-self: center; }
 .hud-relay[hidden] { display: none; }
+.panel.landing h2 { font-size: 17px; margin: 18px 0 4px; }
+.panel.landing .secondary { display: inline-block; text-decoration: none; }

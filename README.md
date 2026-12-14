@@ -1,6 +1,6 @@
 # Prop Hunt
 
-A 2D top-down Prop Hunt for 2–6 players, played from a [Game Hub](https://kumori1313.github.io/game-hub/) lobby. Hiders disguise themselves as objects in a house, a school or a warehouse. The seeker has one pistol, and every shot that hits a real object costs health.
+A 2D top-down Prop Hunt for 2–6 players, played from a [Game Hub](https://kumori1313.github.io/game-hub/) lobby, or solo against computer players at https://vortezler.github.io/prop-hunt/. Hiders disguise themselves as objects in a house, a school or a warehouse. The seeker has one pistol, and every shot that hits a real object costs health.
 
 ![A hider disguised as a potted plant](docs/screenshots/hiding.png)
 
@@ -25,6 +25,13 @@ A 2D top-down Prop Hunt for 2–6 players, played from a [Game Hub](https://kumo
 | Tab (hold) | Scoreboard |
 
 Click the game once so it has keyboard focus.
+
+## Playing solo
+
+Open https://vortezler.github.io/prop-hunt/, type a name, choose 1–5 computer players and press **Play against bots**. Everything runs in your browser. `?solo=1&bots=3` skips the start page.
+
+- **Hider bots** pick one spot during hiding: a free tile beside an object of the same kind. They walk there, copy it, and stay still.
+- **The seeker bot** only uses what a player could see or hear. It shoots a hider it sees moving on its screen. It shoots an object close by that is clearly out of place: off the tile grid, inside furniture, left on a hider spawn point, or with nothing of the same kind nearby. When it hears a whistle, or footsteps close by, it walks over and shoots the objects nearest the sound. Wrong guesses cost it health like anyone else.
 
 ## Playing through Game Hub
 
@@ -57,9 +64,9 @@ To play through a local Game Hub, see `docs/prop-hunt.md` in the Game Hub reposi
 ## Checks
 
 ```sh
-npm test               # rule, host-authority and hub-bridge unit tests (Vitest)
+npm test               # rule, host-authority, bot and hub-bridge unit tests (Vitest)
 npm run check:maps     # map size, prop counts, spawns, reachability
-npm run test:browser   # Playwright: full local match, lag, disguise pixels, hub frame over WebRTC and relay
+npm run test:browser   # Playwright: full local match, lag, disguise pixels, hub frame over WebRTC and relay, solo vs bots
 npm run build          # type check and production build
 npm run sprites        # rebuild public/assets from art/kenney and the drawn sprites
 ```
@@ -71,7 +78,8 @@ Playwright uses Microsoft Edge on Windows (`PROP_HUNT_BROWSER_CHANNEL` overrides
 - `src/sim/` — rules and host authority (no rendering or networking)
 - `src/maps/` — the three maps and the prop catalog
 - `src/game/` — Phaser scenes, client prediction, HUD, input and sound
-- `src/net/` — WebRTC links, the Game Hub bridge, and the local test transport
+- `src/net/` — WebRTC links, the Game Hub bridge, solo play, and the local test transport
+- `src/bots/` — computer players and tile navigation
 - `scripts/` — sprite builder, map checker, security policy
 - `DECISIONS.md` — choices made where the build plan left room
 

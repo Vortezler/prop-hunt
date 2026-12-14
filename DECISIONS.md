@@ -73,3 +73,11 @@ Choices made where the build plan was silent or had to bend.
 - Screenshots in `docs/screenshots/` come from a local three-tab match driven by Playwright.
 - The hub pull request description is drafted in `docs/hub-pull-request.md`; it is not opened.
 - GitHub: the user asked for a new public `prop-hunt` repository, a push, and `kumori1313` as a collaborator. Enabling GitHub Pages is the first release step in the plan and needs a separate go-ahead, so it is not turned on; until it is, the workflow's deploy job fails while its build and test job passes.
+
+## Solo play against bots (added after release prep, at the user's request)
+
+- Opened outside Game Hub, the start page offers solo play (1–5 computer players) next to the Game Hub link. `SoloTransport` makes this tab the host with bots in seats 2–6; nothing is sent over the network.
+- Bots (`src/bots/`) act only through the messages a guest sends (input, disguise, shoot, reload), so the host's checks apply to them. They run in the host's 30 Hz loop before each tick.
+- Hider bots choose a free tile beside a 1×1 object of the kind they copy, reachable before hiding ends, at least 4 tiles from other bots and the seeker spawn, weighted toward spots with more copies of that kind nearby. They walk one axis at a time and stop within 2.5 px of the tile center.
+- The seeker bot reacts to what a player could see or hear: a hider moving on screen (30 × 17 tiles, walls block the view); an object within 6 tiles that is off the grid by more than 8 px, standing on furniture, left on a hider spawn point, or with no object of its kind within 3 tiles; whistles; footsteps within 4 tiles. It reacts after 0.35–0.7 s, aims with a small random error, shoots only when no wall or real object is in the way, and shoots the objects nearest a heard sound (up to 3 per whistle, 1 when its health is 20 or less). It knows each map's real layout, as a regular player would.
+- Balance check (seeded simulations): against bots that stay still, the seeker finds about two-thirds of them after their whistles and usually spends 10–40 health on wrong guesses. A human hider who copies something that fits and keeps still is safe until they whistle.

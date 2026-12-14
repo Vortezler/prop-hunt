@@ -20,6 +20,8 @@ export interface Transport {
   readonly seat: number;
   readonly hostSeat: number;
   roster: RosterEntry[];
+  /** Solo play: seats run by computer players on this host. */
+  readonly botSeats?: number[];
   /** Host: send to one guest seat. Guest: send to the host (seat ignored). */
   send(seat: number, data: object, reliable: boolean): void;
   /** Host: one shared packet for every relayed guest. */

@@ -130,6 +130,15 @@ function rayWall(map: CompiledMap, ox: number, oy: number, dx: number, dy: numbe
   }
 }
 
+/** True when no wall lies on the straight line between two points (props do not block sight). */
+export function lineOfSight(map: CompiledMap, x1: number, y1: number, x2: number, y2: number): boolean {
+  const len = Math.hypot(x2 - x1, y2 - y1);
+  if (len < 1) return true;
+  if (Math.floor(x1 / TILE) === Math.floor(x2 / TILE) && Math.floor(y1 / TILE) === Math.floor(y2 / TILE)) return true;
+  const hit = rayWall(map, x1, y1, (x2 - x1) / len, (y2 - y1) / len, len);
+  return hit === null;
+}
+
 export function hitBox(player: Player): [number, number] {
   if (player.disguise) {
     const type = propType(player.disguise);

@@ -40,6 +40,8 @@ export class Overlay {
   private blackout: HTMLElement;
   private banner: HTMLElement;
   private toast: HTMLElement;
+  /** Label of the button that leaves the match ("Back to menu" in solo play). */
+  leaveLabel = 'Return to Game Hub';
   private toastUntil = 0;
 
   constructor(root: HTMLElement) {
@@ -86,7 +88,7 @@ export class Overlay {
   // ------------------------------------------------------------ setup
 
   showSetup(opts: {
-    isHost: boolean; roster: RosterEntry[]; settings: Settings;
+    isHost: boolean; solo?: boolean; roster: RosterEntry[]; settings: Settings;
     onStart?: (settings: Settings) => void; onLeave: () => void; message?: string;
   }) {
     this.hideResults();
@@ -140,14 +142,16 @@ export class Overlay {
       const note = el('p', 'hint', connected < MIN_PLAYERS
         ? 'Waiting for at least one more player to open the match.'
         : 'Everyone takes one turn as the seeker, in seat order.');
-      const warn = el('p', 'hint warn', 'You are the host: keep this tab open and visible until the match ends.');
+      const warn = opts.solo
+        ? el('p', 'hint', 'Solo match: computer players take the other seats.')
+        : el('p', 'hint warn', 'You are the host: keep this tab open and visible until the match ends.');
       form.append(mapLabel, map, lenLabel, length, start);
       start.onclick = () => opts.onStart?.({ map: map.value as MapChoice, length: length.value as RoundLength });
       panel.append(form, note, warn);
     } else {
       panel.append(el('p', 'hint', opts.message ?? 'Waiting for the host to choose a map and start.'));
     }
-    const leave = el('button', 'secondary', 'Return to Game Hub');
+    const leave = el('button', 'secondary', this.leaveLabel);
     leave.type = 'button';
     leave.onclick = opts.onLeave;
     panel.append(leave);
@@ -265,7 +269,7 @@ export class Overlay {
     } else if (!opts.isHost) {
       panel.append(el('p', 'hint', 'The host can start a new match.'));
     }
-    const leave = el('button', 'secondary', 'Return to Game Hub');
+    const leave = el('button', 'secondary', this.leaveLabel);
     leave.type = 'button';
     leave.onclick = opts.onLeave;
     panel.append(leave);
@@ -289,4 +293,55 @@ export class Overlay {
     this.root.querySelectorAll('.panel.message').forEach(n => n.remove());
     this.root.append(panel);
   }
+
+  /** Start page outside a hub launch: solo play against bots, or a link to Game Hub. */
+  showLanding(opts: {
+    hubHref: string; name: string; bots: number; min: number; max: number;
+    onSolo: (name: string, bots: number) => void;
+  }) {
+    this.hideSetup(); this.hideResults();
+    this.hud.hidden = true; this.blackout.hidden = true; this.banner.hidden = true;
+    const panel = el('section', 'panel landing');
+    panel.setAttribute('aria-labelledby', 'landing-title');
+    const title = el('h1', '', 'Prop Hunt');
+    title.id = 'landing-title';
+    const intro = el('p', '', 'Hiders disguise themselves as objects. The seeker has one pistol, and every shot that hits a real object costs health.');
+    const solo = el('h2', '', 'Play solo');
+    const settings = el('div', 'settings');
+    const nameLabel = el('label', '', 'Your name');
+    const name = el('input');
+    name.id = 'landing-name';
+    name.maxLength = 24;
+    name.setAttribute('autocomplete', 'nickname');
+    name.value = opts.name;
+    nameLabel.htmlFor = name.id;
+    const botsLabel = el('label', '', 'Computer players');
+    const bots = el('select');
+    bots.id = 'landing-bots';
+    botsLabel.htmlFor = bots.id;
+    for (let n = opts.min; n <= opts.max; n++) {
+      const option = el('option', '', String(n));
+      option.value = String(n);
+      bots.append(option);
+    }
+    bots.value = String(opts.bots);
+    const start = el('button', 'button', 'Play against bots');
+    start.type = 'button';
+    start.id = 'landing-solo';
+    const go = () => opts.onSolo(name.value.trim().slice(0, 24), Number(bots.value));
+    start.onclick = go;
+    name.onkeydown = e => { if (e.key === 'Enter') go(); };
+    settings.append(nameLabel, name, botsLabel, bots, start);
+    const friends = el('h2', '', 'Play with friends');
+    const hint = el('p', 'hint', 'Matches with 2–6 people are played from a Game Hub lobby: choose Prop Hunt, create or join a lobby, and open the match when the host starts it.');
+    const hub = el('a', 'secondary', 'Open Game Hub');
+    hub.href = opts.hubHref;
+    hub.target = '_top';
+    hub.rel = 'noopener';
+    panel.append(title, intro, solo, settings, friends, hint, hub);
+    this.root.querySelectorAll('.panel.message, .panel.landing').forEach(n => n.remove());
+    this.root.append(panel);
+  }
+
+  hideLanding() { this.root.querySelectorAll('.panel.landing').forEach(n => n.remove()); }
 }

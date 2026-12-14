@@ -5,6 +5,7 @@ import { DEFAULT_LENGTH, INPUT_KEEPALIVE_MS, RELAY_HZ } from '../shared/constant
 import type { GuestMessage, HostMessage, RosterEntry, Settings } from '../shared/types';
 import type { Transport } from '../net/transport';
 import { HostSim } from '../sim/host';
+import { BotDriver } from '../bots/bots';
 import { getMap } from '../maps/index';
 import { GameClient } from './client';
 import { Overlay } from './hud';
@@ -19,6 +20,7 @@ type InputMsg = Extract<GuestMessage, { t: 'input' }>;
 export class Session {
   client: GameClient | null = null;
   host: HostSim | null = null;
+  private bots: BotDriver | null = null;
   readonly keys = new Keys();
   readonly overlay: Overlay;
   private game: Phaser.Game;
@@ -32,6 +34,7 @@ export class Session {
 
   constructor(private transport: Transport, uiRoot: HTMLElement, private exit: () => void) {
     this.overlay = new Overlay(uiRoot);
+    if (transport.botSeats?.length) this.overlay.leaveLabel = 'Back to menu';
     this.game = new Phaser.Game({
       type: Phaser.AUTO,
       parent: 'game',
@@ -58,13 +61,14 @@ export class Session {
       }, 2000);
     }
     document.addEventListener('visibilitychange', () => {
-      if (this.transport.isHost && document.hidden && this.host && this.host.state.phase !== 'matchEnd') {
+      if (this.transport.isHost && !this.solo && document.hidden && this.host && this.host.state.phase !== 'matchEnd') {
         this.overlay.setStatus('Keep this tab visible: you are the host.');
       } else if (!document.hidden) this.overlay.setStatus('');
     });
   }
 
   get isHost() { return this.transport.isHost; }
+  get solo() { return !!this.transport.botSeats?.length; }
 
   private onRoster(roster: RosterEntry[]) {
     this.host?.roster(roster);
@@ -79,7 +83,7 @@ export class Session {
     if (this.screen === 'setup') {
       this.switchScene('Setup');
       this.overlay.showSetup({
-        isHost: this.isHost, roster: this.transport.roster, settings: this.settings,
+        isHost: this.isHost, solo: this.solo, roster: this.transport.roster, settings: this.settings,
         onStart: s => this.startMatch(s), onLeave: () => this.leave(),
         message: this.transport.seat ? undefined : 'Joining the lobby…',
       });
@@ -113,6 +117,7 @@ export class Session {
       broadcastRelay: msg => t.broadcastRelay(msg),
       isRelayed: seat => t.isRelayed(seat),
     });
+    this.bots = t.botSeats?.length ? new BotDriver(this.host, t.botSeats) : null;
     this.host.start();
     this.client = new GameClient(t.seat, this.host.mapId());
     this.client.welcome({
@@ -125,6 +130,7 @@ export class Session {
     this.worker.onmessage = ({ data }) => {
       for (let i = 0; i < Number(data); i++) {
         if (!this.host) return;
+        this.bots?.tick();
         this.host.update();
         this.feedHostClient();
       }
@@ -135,7 +141,9 @@ export class Session {
 
   private feedHostClient() {
     if (!this.host || !this.client) return;
-    for (const ev of this.host.drainEvents()) this.client.event(ev);
+    const events = this.host.drainEvents();
+    for (const ev of events) this.client.event(ev);
+    this.bots?.hear(events);
     this.client.receive(this.host.snapshotFor(this.transport.seat));
     this.checkMatchEnd();
   }
@@ -144,6 +152,7 @@ export class Session {
     this.worker?.terminate();
     this.worker = null;
     this.host = null;
+    this.bots = null;
     this.client = null;
     for (const r of this.transport.roster) {
       if (r.seat !== this.transport.seat && r.connected) this.transport.send(r.seat, { t: 'setup' }, true);
@@ -228,7 +237,7 @@ export class Session {
     this.overlay.showMessage('Match ended', message);
     const back = document.createElement('button');
     back.className = 'button';
-    back.textContent = 'Return to Game Hub';
+    back.textContent = this.overlay.leaveLabel;
     back.onclick = () => this.leave();
     document.querySelector('.panel.message')?.append(back);
   }

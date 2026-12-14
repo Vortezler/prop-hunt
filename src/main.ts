@@ -2,6 +2,7 @@ import './style.css';
 import { Session } from './game/session';
 import { Overlay } from './game/hud';
 import { LocalTransport, localOptions } from './net/local';
+import { clampBots, DEFAULT_BOTS, MAX_BOTS, MIN_BOTS, SoloTransport } from './net/solo';
 import type { Transport } from './net/transport';
 
 const ui = document.querySelector<HTMLElement>('#ui')!;
@@ -30,11 +31,22 @@ async function boot() {
     start(new LocalTransport(localOptions(params)), () => { location.href = location.pathname; });
     return;
   }
-  new Overlay(ui).showMessage(
-    'Prop Hunt',
-    'Prop Hunt is played from a Game Hub lobby. Open Game Hub, choose Prop Hunt, create or join a lobby, and open the match when the host starts it.',
-    { href: hub.hubUrl() + '?game=prop-hunt', label: 'Open Game Hub' },
-  );
+  const savedName = () => { try { return localStorage.getItem('prop-hunt-name') ?? ''; } catch { return ''; } };
+  const solo = (name: string, bots: number) => {
+    try { localStorage.setItem('prop-hunt-name', name); } catch { /* storage blocked */ }
+    overlay.hideLanding();
+    start(new SoloTransport(name, bots), () => { location.href = location.pathname; });
+  };
+  const overlay = new Overlay(ui);
+  // ?solo=1 (optionally &bots=3&name=Ann) skips the start page.
+  if (params.get('solo') === '1') {
+    solo((params.get('name') ?? savedName()).slice(0, 24), clampBots(params.get('bots') ?? DEFAULT_BOTS));
+    return;
+  }
+  overlay.showLanding({
+    hubHref: hub.hubUrl() + '?game=prop-hunt', name: savedName(), bots: DEFAULT_BOTS, min: MIN_BOTS, max: MAX_BOTS,
+    onSolo: solo,
+  });
 }
 
 void boot();
