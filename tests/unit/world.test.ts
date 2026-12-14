@@ -1,0 +1,349 @@
+import { describe, expect, it } from 'vitest';
+import {
+  castShot, compileMap, createMatch, disguise, moveBody, player, reload, setConnected, setInput,
+  shoot, startMatch, step, whistleSchedule, type MatchState,
+} from '../../src/sim/world';
+import { MAG_SIZE, ROUND_END_SECONDS, ROUND_LENGTHS, TILE } from '../../src/shared/constants';
+import type { MapDef } from '../../src/maps/types';
+import type { GameEvent, RosterEntry, Settings } from '../../src/shared/types';
+
+const testDef: MapDef = {
+  id: 'house', name: 'Test',
+  grid: [
+    '##############',
+    '#............#',
+    '#............#',
+    '#............#',
+    '#.....#......#',
+    '#............#',
+    '#............#',
+    '#............#',
+    '#............#',
+    '##############',
+  ],
+  props: [['box', 10, 2], ['chair', 3, 7], ['bed', 10, 5], ['books', 6, 7]],
+  seekerSpawn: [1, 1],
+  hiderSpawns: [[4, 5], [5, 5], [7, 5], [8, 5], [9, 5]],
+};
+const map = compileMap(testDef);
+const maps = () => map;
+const c = (t: number) => (t + 0.5) * TILE;
+
+function roster(n: number): RosterEntry[] {
+  return Array.from({ length: n }, (_, i) => ({ seat: i + 1, name: 'P' + (i + 1), connected: true }));
+}
+
+function match(n = 3, settings: Settings = { map: 'house', length: 'normal' }): MatchState {
+  const state = createMatch(settings, roster(n), maps, 42);
+  startMatch(state);
+  return state;
+}
+
+function run(state: MatchState, seconds: number, dt = 1 / 30): GameEvent[] {
+  const events: GameEvent[] = [];
+  const steps = Math.round(seconds / dt);
+  for (let i = 0; i < steps; i++) events.push(...step(state, dt));
+  return events;
+}
+
+function toSeeking(state: MatchState) {
+  run(state, ROUND_LENGTHS[state.settings.length].hide + 0.05);
+  expect(state.phase).toBe('seeking');
+}
+
+function place(state: MatchState, seat: number, tx: number, ty: number) {
+  const p = player(state, seat)!;
+  p.x = c(tx); p.y = c(ty);
+}
+
+const still = { up: false, down: false, left: false, right: false, aim: 0 };
+
+describe('movement', () => {
+  it('moves the seeker at 150 px/s and hiders at 140 px/s', () => {
+    const state = match(2);
+    toSeeking(state);
+    place(state, 1, 2, 2); place(state, 2, 2, 8);
+    setInput(state, 1, { ...still, right: true });
+    setInput(state, 2, { ...still, right: true });
+    run(state, 1);
+    expect(player(state, 1)!.x - c(2)).toBeCloseTo(150, 0);
+    expect(player(state, 2)!.x - c(2)).toBeCloseTo(140, 0);
+  });
+
+  it('stops at walls and slides along them', () => {
+    const [x, y] = moveBody(map, c(1), c(1), -20, -10);
+    expect(x).toBeCloseTo(TILE + 11, 3);
+    expect(y).toBeCloseTo(TILE + 11, 3);
+    const [sx, sy] = moveBody(map, c(1), TILE + 11, 10, -5);
+    expect(sx).toBeCloseTo(c(1) + 10, 3);
+    expect(sy).toBeCloseTo(TILE + 11, 3);
+  });
+
+  it('blocks on solid props and passes over non-solid ones', () => {
+    // books (non-solid) at 6,7; chair (solid) at 3,7
+    const [bx] = moveBody(map, c(5), c(7), 40, 0);
+    expect(bx).toBeCloseTo(c(5) + 40, 3);
+    const [cx] = moveBody(map, c(2), c(7), 40, 0);
+    expect(cx).toBeLessThan(c(3) - 11);
+  });
+
+  it('does not let players block each other', () => {
+    const state = match(2);
+    toSeeking(state);
+    place(state, 1, 3, 3); place(state, 2, 4, 3);
+    setInput(state, 1, { ...still, right: true });
+    run(state, 0.5);
+    expect(player(state, 1)!.x).toBeGreaterThan(c(4));
+  });
+
+  it('freezes the seeker during hiding', () => {
+    const state = match(2);
+    const seeker = player(state, 1)!;
+    const start = seeker.x;
+    setInput(state, 1, { ...still, right: true });
+    setInput(state, 2, { ...still, left: true });
+    run(state, 1);
+    expect(seeker.x).toBe(start);
+    expect(player(state, 2)!.x).toBeLessThan(c(4));
+  });
+});
+
+describe('disguise', () => {
+  it('copies a nearby disguisable prop during hiding and allows switching', () => {
+    const state = match(2);
+    place(state, 2, 10, 3);
+    expect(disguise(state, 2, 0)).toBe(true);
+    expect(player(state, 2)!.disguise).toBe('box');
+    place(state, 2, 3, 6);
+    expect(disguise(state, 2, 1)).toBe(true);
+    expect(player(state, 2)!.disguise).toBe('chair');
+  });
+
+  it('rejects far props, scenery, and the seeker', () => {
+    const state = match(2);
+    place(state, 2, 1, 8);
+    expect(disguise(state, 2, 0)).toBe(false);
+    place(state, 2, 10, 4);
+    expect(disguise(state, 2, 2)).toBe(false); // bed
+    place(state, 1, 10, 3);
+    expect(disguise(state, 1, 0)).toBe(false);
+  });
+
+  it('locks the disguise when seeking starts but the hider can still move', () => {
+    const state = match(2);
+    place(state, 2, 10, 3);
+    disguise(state, 2, 0);
+    toSeeking(state);
+    place(state, 2, 3, 6);
+    expect(disguise(state, 2, 1)).toBe(false);
+    expect(player(state, 2)!.disguise).toBe('box');
+    setInput(state, 2, { ...still, up: true });
+    const y = player(state, 2)!.y;
+    run(state, 0.2);
+    expect(player(state, 2)!.y).toBeLessThan(y);
+  });
+
+  it('gives hiders without a disguise a random disguisable prop from the map', () => {
+    const state = match(3);
+    toSeeking(state);
+    for (const seat of [2, 3]) expect(['box', 'chair', 'books']).toContain(player(state, seat)!.disguise);
+  });
+});
+
+describe('shooting', () => {
+  function armed(n = 3) {
+    const state = match(n);
+    toSeeking(state);
+    place(state, 1, 5, 2);
+    place(state, 2, 1, 8); place(state, 3, 1, 7);
+    if (n > 3) place(state, 4, 1, 6);
+    return state;
+  }
+
+  it('costs 5 health when a shot hits a real object', () => {
+    const state = armed();
+    const events = shoot(state, 1, 0); // right toward the box at 10,2
+    expect(events[0]).toMatchObject({ kind: 'shot', hit: 'prop' });
+    expect(state.round!.seekerHealth).toBe(95);
+  });
+
+  it('is free when a shot hits a wall', () => {
+    const state = armed();
+    expect(shoot(state, 1, -Math.PI / 2)[0]).toMatchObject({ hit: 'wall' });
+    expect(state.round!.seekerHealth).toBe(100);
+  });
+
+  it('finds a hider for free and scores +1', () => {
+    const state = armed();
+    place(state, 2, 8, 2);
+    const events = shoot(state, 1, 0);
+    expect(events.map(e => e.kind)).toEqual(['shot', 'found']);
+    expect(player(state, 2)!.found).toBe(true);
+    expect(player(state, 1)!.score).toBe(1);
+    expect(state.round!.seekerHealth).toBe(100);
+  });
+
+  it('hits a hider standing in front of a real prop rather than the prop', () => {
+    const state = armed();
+    place(state, 2, 10, 2); // exactly on top of the box
+    player(state, 2)!.disguise = 'box';
+    expect(shoot(state, 1, 0)[0]).toMatchObject({ hit: 'hider' });
+    expect(state.round!.seekerHealth).toBe(100);
+  });
+
+  it('enforces the fire delay and needs a reload after 17 shots', () => {
+    const state = armed();
+    expect(shoot(state, 1, -Math.PI / 2)).toHaveLength(1);
+    expect(shoot(state, 1, -Math.PI / 2)).toHaveLength(0); // same tick
+    for (let i = 1; i < MAG_SIZE; i++) { run(state, 0.25); expect(shoot(state, 1, -Math.PI / 2).length).toBeGreaterThan(0); }
+    expect(state.round!.ammo).toBe(0);
+    expect(state.round!.reloadingUntil).toBeGreaterThan(0);
+    run(state, 0.3);
+    expect(shoot(state, 1, -Math.PI / 2)).toHaveLength(0); // 18th shot waits for the reload
+    run(state, 1.3);
+    expect(state.round!.ammo).toBe(MAG_SIZE);
+    expect(shoot(state, 1, -Math.PI / 2)).toHaveLength(1);
+  });
+
+  it('reloads on R and rejects shots while reloading', () => {
+    const state = armed();
+    shoot(state, 1, -Math.PI / 2);
+    expect(reload(state, 1)).toHaveLength(1);
+    run(state, 0.5);
+    expect(shoot(state, 1, -Math.PI / 2)).toHaveLength(0);
+    run(state, 1.1);
+    expect(state.round!.ammo).toBe(MAG_SIZE);
+    expect(reload(state, 1)).toHaveLength(0); // full magazine
+  });
+
+  it('rejects shots from hiders and outside seeking', () => {
+    const state = match(2);
+    expect(shoot(state, 1, 0)).toHaveLength(0);
+    toSeeking(state);
+    expect(shoot(state, 2, 0)).toHaveLength(0);
+  });
+
+  it('finds only the nearest of two stacked hiders with one shot', () => {
+    const state = armed(4);
+    place(state, 2, 7, 2); place(state, 3, 8, 2);
+    const events = shoot(state, 1, 0);
+    expect(events.filter(e => e.kind === 'found')).toEqual([{ kind: 'found', seat: 2, by: 1 }]);
+    expect(player(state, 3)!.found).toBe(false);
+  });
+});
+
+describe('round outcomes and scoring', () => {
+  it('gives hiders the win when the seeker reaches 0 health', () => {
+    const state = match(3);
+    toSeeking(state);
+    place(state, 1, 5, 2);
+    for (let i = 0; i < 20; i++) {
+      state.round!.ammo = MAG_SIZE;
+      shoot(state, 1, 0);
+      run(state, 0.25);
+      if (state.phase !== 'seeking') break;
+    }
+    expect(state.round!.seekerHealth).toBe(0);
+    expect(state.round!.result).toBe('health');
+    expect(player(state, 2)!.score).toBe(2);
+    expect(player(state, 3)!.score).toBe(2);
+  });
+
+  it('gives hiders the win when the timer ends', () => {
+    const state = match(2);
+    toSeeking(state);
+    run(state, ROUND_LENGTHS.normal.seek);
+    expect(state.phase).toBe('roundEnd');
+    expect(state.round!.result).toBe('timer');
+    expect(player(state, 2)!.score).toBe(2);
+    expect(player(state, 1)!.score).toBe(0);
+  });
+
+  it('gives the seeker +1 per hider and +2 for finding all', () => {
+    const state = match(3);
+    toSeeking(state);
+    place(state, 1, 5, 2); place(state, 2, 8, 2); place(state, 3, 5, 6);
+    shoot(state, 1, 0);
+    run(state, 0.25);
+    const events = shoot(state, 1, Math.PI / 2);
+    expect(events.at(-1)).toMatchObject({ kind: 'phase', phase: 'roundEnd', result: 'allFound' });
+    expect(player(state, 1)!.score).toBe(4);
+  });
+
+  it('rotates the seeker in seat order so each player seeks once, then ends the match', () => {
+    const state = match(3, { map: 'rotate', length: 'short' });
+    const seekers: number[] = [];
+    const maps: string[] = [];
+    for (let r = 0; r < 3; r++) {
+      expect(state.phase).toBe('hiding');
+      seekers.push(state.round!.seekerSeat);
+      maps.push(state.mapOrder[state.turn]);
+      run(state, ROUND_LENGTHS.short.hide + ROUND_LENGTHS.short.seek + ROUND_END_SECONDS + 0.1);
+    }
+    expect(seekers).toEqual([1, 2, 3]);
+    expect(maps).toEqual(['house', 'school', 'warehouse']);
+    expect(state.phase).toBe('matchEnd');
+  });
+
+  it('ends the round with no points when the seeker disconnects, then moves on', () => {
+    const state = match(3);
+    toSeeking(state);
+    const events = setConnected(state, 1, false);
+    expect(events).toEqual([{ kind: 'phase', phase: 'roundEnd', round: 0, result: 'seekerLeft' }]);
+    expect(state.players.map(p => p.score)).toEqual([0, 0, 0]);
+    run(state, ROUND_END_SECONDS + 0.1);
+    expect(state.round!.seekerSeat).toBe(2);
+  });
+
+  it('ends the round when the last hider disconnects', () => {
+    const state = match(3);
+    toSeeking(state);
+    place(state, 1, 5, 2); place(state, 2, 8, 2);
+    shoot(state, 1, 0);
+    setConnected(state, 3, false);
+    expect(state.round!.result).toBe('hidersLeft');
+    expect(player(state, 1)!.score).toBe(1);
+  });
+
+  it('ends the match when one player is left', () => {
+    const state = match(2);
+    toSeeking(state);
+    expect(setConnected(state, 2, false).at(-1)).toMatchObject({ phase: 'matchEnd' });
+    expect(state.phase).toBe('matchEnd');
+  });
+
+  it('skips the seeker turn of a player who left and continues the match', () => {
+    const state = match(4, { map: 'house', length: 'short' });
+    setConnected(state, 2, false);
+    run(state, ROUND_LENGTHS.short.hide + ROUND_LENGTHS.short.seek + ROUND_END_SECONDS + 0.1);
+    expect(state.round!.seekerSeat).toBe(3);
+  });
+});
+
+describe('whistles', () => {
+  it('schedules a whistle per living hider every 60 s, staggered 2 s by seat', () => {
+    expect(whistleSchedule([3, 2], ROUND_LENGTHS.short.seek)).toEqual([
+      { at: 60, seat: 2 }, { at: 62, seat: 3 },
+    ]);
+    expect(whistleSchedule([2], ROUND_LENGTHS.normal.seek).map(w => w.at)).toEqual([60, 120]);
+    expect(whistleSchedule([2], ROUND_LENGTHS.long.seek).map(w => w.at)).toEqual([60, 120, 180, 240]);
+  });
+
+  it('emits whistles with the hider position and skips found hiders', () => {
+    const state = match(3);
+    toSeeking(state);
+    place(state, 1, 5, 2); place(state, 2, 8, 2);
+    shoot(state, 1, 0);
+    const whistles = run(state, 63).filter(e => e.kind === 'whistle');
+    expect(whistles).toHaveLength(1);
+    expect(whistles[0]).toMatchObject({ seat: 3, x: player(state, 3)!.x });
+  });
+});
+
+describe('castShot', () => {
+  it('reports wall distance along the ray', () => {
+    const result = castShot(map, [], 0, c(1), c(1), Math.PI);
+    expect(result.hit).toBe('wall');
+    expect(result.t).toBeCloseTo(c(1) - TILE, 3);
+  });
+});
