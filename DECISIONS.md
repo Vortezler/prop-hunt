@@ -23,3 +23,13 @@ Choices made where the build plan was silent or had to bend.
 - "Find every hider" counts connected hiders only.
 - Guest movement reconciliation: the guest numbers every 30 Hz input tick. The host acknowledges the last received `seq` plus the ticks it has applied since, which lines up with the guest's own tick history even when relay mode only sends input on change.
 - Relayed guests share one snapshot that carries each relayed seat's acknowledgement in `acks`.
+
+## Phase 3: Maps and art
+
+- Kenney's signed download links need a browser session, so the zips were fetched through the in-app browser after the user approved the download. All three packs are CC0 (checked on the page and in `License.txt`).
+- Roguelike Indoors has no floors or walls and is fantasy-styled, so floors come from Roguelike Modern City and walls are drawn. Items missing from all packs are drawn in the same palette (listed in `THIRD_PARTY.md`).
+- Footprints follow the art: the bed is 2 x 2 (plan example said "beds" without a size), the table is 2 x 1, and a piano replaces the television (no TV tile in the packs).
+- Maps are written with a small builder (`src/maps/build.ts`) that carves rooms and 2-tile doors from solid rock, then exported as the character grid and prop list the plan describes.
+- Each map has a fifth hider spawn and an extra closed room for the seeker: closet (House), janitor's closet (School), security booth (Warehouse).
+- `check-maps` checks reachability on whole tiles because every player moves with the same 22 px box, which fits any 1-tile gap. It also checks that every disguisable prop can be reached to copy.
+- Counts: House 144 props / 14 disguisable types, School 202 / 15, Warehouse 146 / 13; every disguisable type has at least 4 copies.
