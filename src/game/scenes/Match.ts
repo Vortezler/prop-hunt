@@ -10,6 +10,11 @@ import { playFound, playPhase, playReload, playShot, playWhistle } from '../audi
 const VIEW_W = 30 * TILE; // about 30 x 17 tiles on screen
 const VIEW_H = 17 * TILE;
 const SPECTATOR_SPEED = 420;
+const HUD_MARGIN = 60; // screen px kept clear above and below the map overview (HUD bars)
+const SIDE_PANEL = 352; // screen px kept clear on the right during the reveal: a 320 px scoreboard plus margins
+const SIDE_MIN_WIDTH = 900; // narrower screens skip the side scoreboard
+
+type CameraMode = 'follow' | 'overview' | 'reveal';
 
 interface PlayerSprites { body: Phaser.GameObjects.Image; gun: Phaser.GameObjects.Image }
 
@@ -20,6 +25,14 @@ export class Match extends Phaser.Scene {
   private props: Phaser.GameObjects.Image[] = [];
   private sprites = new Map<number, PlayerSprites>();
   private fx!: Phaser.GameObjects.Graphics;
+  private outlines!: Phaser.GameObjects.Graphics;
+  private labels: Phaser.GameObjects.Text[] = [];
+  private baseZoom = 1;
+  private zoom = 1;
+  private mode: CameraMode = 'follow';
+  private ease = 0; // seconds of smoothing left after a camera mode change
+  /** Seats outlined by the last frame's reveal (read by the browser tests). */
+  revealed: number[] = [];
   private highlight!: Phaser.GameObjects.Graphics;
   private marker!: Phaser.GameObjects.Triangle;
   private accum = 0;
@@ -36,6 +49,10 @@ export class Match extends Phaser.Scene {
     this.props = [];
     this.mapId = '';
     this.fx = this.add.graphics().setDepth(1e6);
+    this.outlines = this.add.graphics().setDepth(1e6 + 3);
+    this.labels = [];
+    this.mode = 'follow';
+    this.revealed = [];
     this.highlight = this.add.graphics().setDepth(1e6 - 1);
     this.marker = this.add.triangle(0, 0, 0, 0, 10, 0, 5, 7, 0xffe066).setDepth(1e6 + 1).setVisible(false);
     this.cameras.main.setBackgroundColor('#0d0e12');
@@ -54,7 +71,8 @@ export class Match extends Phaser.Scene {
 
   private fit() {
     const { width, height } = this.scale;
-    this.cameras.main.setZoom(Math.max(0.25, Math.min(width / VIEW_W, height / VIEW_H)));
+    this.baseZoom = Math.max(0.25, Math.min(width / VIEW_W, height / VIEW_H));
+    if (this.mode === 'follow') { this.zoom = this.baseZoom; this.cameras.main.setZoom(this.zoom); }
   }
 
   private buildMap(map: CompiledMap) {
@@ -134,8 +152,13 @@ export class Match extends Phaser.Scene {
     } else keys.take('KeyE');
     if (keys.take('KeyR') && client.isSeeker()) this.session.sendAction({ t: 'reload' });
 
-    this.drawPlayers(now, dt);
-    this.drawCamera(dt, spectating);
+    // Seeker during hiding: the bare map. Round over with hiders left: show where they were.
+    const survivors = client.phase === 'roundEnd'
+      ? [...client.players.values()].filter(p => p.r === 0 && p.c && !p.f).map(p => p.s) : [];
+    const mode: CameraMode = client.isSeeker() && client.phase === 'hiding' ? 'overview' : survivors.length ? 'reveal' : 'follow';
+    this.drawPlayers(now, dt, mode === 'overview');
+    this.drawCamera(dt, spectating, mode);
+    this.drawReveal(mode === 'reveal' ? survivors : []);
     this.drawEffects(now);
     this.handleEvents(client.drainEvents());
 
@@ -153,20 +176,25 @@ export class Match extends Phaser.Scene {
         : `Press E to copy: ${this.target.type.name} (now: ${current})`;
     }
     else if (client.phase === 'seeking' && client.isSeeker()) hint = 'Click to shoot · R to reload · Hitting a real object costs 5 health';
-    this.session.overlay.update(client, { spectating, hint, scoreboard: keys.scoreboard || client.phase === 'roundEnd' });
+    if (mode === 'reveal') hint = 'Outlined in red: where the remaining hiders were hiding.';
+    // During the reveal the scoreboard sits beside the map when there is room; otherwise it waits for Tab.
+    const side = mode === 'reveal' && this.scale.width > SIDE_MIN_WIDTH;
+    if (mode === 'reveal' && !side) hint += ' Hold Tab for scores.';
+    const autoScores = client.phase === 'roundEnd' && (mode !== 'reveal' || side);
+    this.session.overlay.update(client, { spectating, hint, scoreboard: keys.scoreboard || autoScores, reveal: side });
     if (client.phase !== this.lastPhase) {
       if (this.lastPhase && client.phase !== 'matchEnd') playPhase();
       this.lastPhase = client.phase;
     }
   }
 
-  private drawPlayers(now: number, dt: number) {
+  private drawPlayers(now: number, dt: number, bare = false) {
     const client = this.session.client!;
     const seen = new Set<number>();
     for (const v of client.views(now, dt)) {
       seen.add(v.seat);
       const s = this.spritesFor(v.seat);
-      const visible = v.connected && !v.found && !v.hidden && client.phase !== 'lobby';
+      const visible = !bare && v.connected && !v.found && !v.hidden && client.phase !== 'lobby';
       s.body.setVisible(visible);
       s.gun.setVisible(visible && v.role === 'seeker');
       if (!visible) continue;
@@ -197,10 +225,31 @@ export class Match extends Phaser.Scene {
     }
   }
 
-  private drawCamera(dt: number, spectating: boolean) {
+  private drawCamera(dt: number, spectating: boolean, mode: CameraMode) {
     const client = this.session.client!;
     const cam = this.cameras.main;
     const keys = this.session.keys;
+    if (mode !== this.mode) { this.mode = mode; this.ease = 0.8; }
+    this.ease = Math.max(0, this.ease - dt);
+    const blend = this.ease > 0 ? Math.min(1, dt * 6) : 1;
+    if (mode !== 'follow') {
+      // Fit the whole map between the HUD bars (and left of the scoreboard during the reveal).
+      const { width, height } = this.scale;
+      const side = mode === 'reveal' && width > SIDE_MIN_WIDTH ? SIDE_PANEL : 0;
+      const zoom = Math.max(0.1, Math.min((width - side - 24) / (MAP_W * TILE), (height - 2 * HUD_MARGIN) / (MAP_H * TILE)));
+      this.zoom += (zoom - this.zoom) * blend;
+      // Screen centre shows this world point, so the map's centre lands in the free area.
+      const cx = (MAP_W * TILE) / 2 + side / 2 / this.zoom, cy = (MAP_H * TILE) / 2;
+      cam.useBounds = false;
+      cam.setZoom(this.zoom);
+      const mid = cam.midPoint;
+      cam.centerOn(mid.x + (cx - mid.x) * blend, mid.y + (cy - mid.y) * blend);
+      if (spectating) { this.camX = cx; this.camY = cy; }
+      return;
+    }
+    this.zoom += (this.baseZoom - this.zoom) * blend;
+    cam.setZoom(this.zoom);
+    cam.useBounds = this.ease <= 0;
     if (spectating) {
       if (!this.camX && !this.camY) { this.camX = cam.midPoint.x; this.camY = cam.midPoint.y; }
       const vx = (keys.right ? 1 : 0) - (keys.left ? 1 : 0), vy = (keys.down ? 1 : 0) - (keys.up ? 1 : 0);
@@ -209,7 +258,36 @@ export class Match extends Phaser.Scene {
     } else {
       [this.camX, this.camY] = client.selfDraw(0);
     }
-    cam.centerOn(this.camX, this.camY);
+    if (this.ease > 0) {
+      const mid = cam.midPoint;
+      cam.centerOn(mid.x + (this.camX - mid.x) * blend, mid.y + (this.camY - mid.y) * blend);
+    } else cam.centerOn(this.camX, this.camY);
+  }
+
+  /** Red boxes and names over the hiders still hidden when the round ended. */
+  private drawReveal(seats: number[]) {
+    const client = this.session.client!;
+    this.outlines.clear();
+    const scale = 1 / this.zoom; // constant thickness and text size on screen
+    const shown: number[] = [];
+    for (const v of client.views(performance.now(), 0)) {
+      if (!seats.includes(v.seat)) continue;
+      const type = v.disguise ? propType(v.disguise) : null;
+      const w = (type?.w ?? 1) * TILE + 8, h = (type?.h ?? 1) * TILE + 8;
+      this.outlines.lineStyle(3 * scale, 0xff3b3b, 1);
+      this.outlines.strokeRect(v.x - w / 2, v.y - h / 2, w, h);
+      let label = this.labels[shown.length];
+      if (!label) {
+        label = this.add.text(0, 0, '', { fontFamily: 'system-ui', fontSize: '14px', color: '#ff6b6b', stroke: '#000', strokeThickness: 3 })
+          .setOrigin(0.5, 1).setDepth(1e6 + 4);
+        this.labels.push(label);
+      }
+      const name = client.names[v.seat] ?? 'Hider';
+      label.setText(type ? `${name} · ${type.name}` : name).setScale(scale).setPosition(v.x, v.y - h / 2 - 2 * scale).setVisible(true);
+      shown.push(v.seat);
+    }
+    for (let i = shown.length; i < this.labels.length; i++) this.labels[i].setVisible(false);
+    this.revealed = shown;
   }
 
   private drawEffects(now: number) {

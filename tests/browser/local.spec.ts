@@ -57,12 +57,21 @@ test('three tabs play a full Rotate match: found, survive, and health rounds', a
   await waitPhase(b, 'hiding');
   expect(await host(a, `window.propHunt.host.state.round.map`)).toBe('school');
   expect(await host(a, `window.propHunt.host.state.round.seekerSeat`)).toBe(2);
-  await expect(b.locator('.blackout')).toBeVisible();
+  // The seeker sees the whole bare map while hiders hide: zoomed out, no players drawn.
+  await expect(b.locator('.map-preview')).toBeVisible();
+  const scene = `window.propHunt.game.scene.getScene('Match')`;
+  await expect.poll(() => b.evaluate(`${scene}.cameras.main.zoom < ${scene}.baseZoom * 0.9`)).toBe(true);
+  expect(await b.evaluate(`[...${scene}.sprites.values()].some(s => s.body.visible)`)).toBe(false);
   await host(a, skipTimer);
   await waitPhase(a, 'seeking');
+  await expect(b.locator('.map-preview')).toBeHidden();
   await host(a, skipTimer);
   await waitPhase(c, 'roundEnd');
   expect(await host(a, `window.propHunt.host.state.round.result`)).toBe('timer');
+  // Time ran out: everyone, the seeker included, sees the two hiders outlined on the zoomed-out map.
+  await expect.poll(() => b.evaluate(`${scene}.revealed.slice().sort()`)).toEqual([1, 3]);
+  await expect.poll(() => b.evaluate(`${scene}.cameras.main.zoom < ${scene}.baseZoom * 0.9`)).toBe(true);
+  await expect(b.locator('.hud-hint')).toContainText('Outlined in red');
 
   // Round 3 (Warehouse): Cy seeks and loses all health on real objects.
   await host(a, skipTimer);
@@ -148,7 +157,7 @@ test('a disguised hider looks identical to the real prop', async ({ browser }) =
     const v = scene.cameras.main.worldView;
     return { x: v.x, y: v.y, zoom: scene.cameras.main.zoom };
   });
-  expect((await view()).zoom).toBe(1);
+  await expect.poll(async () => (await view()).zoom).toBe(1); // after the seeker's zoom-in from the map preview
   // Poll until the view settles (interpolation, camera), then the two tiles must match exactly.
   await expect.poll(async () => {
     const cam = await view();

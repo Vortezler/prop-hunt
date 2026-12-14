@@ -68,7 +68,7 @@ export class Overlay {
     this.hud.append(top, seeker, this.parts.hint);
     this.scoreboard = el('div', 'scoreboard');
     this.scoreboard.hidden = true;
-    this.blackout = el('div', 'blackout');
+    this.blackout = el('div', 'map-preview');
     this.blackout.hidden = true;
     this.banner = el('div', 'banner');
     this.banner.hidden = true;
@@ -187,7 +187,7 @@ export class Overlay {
 
   showHud() { this.hideSetup(); this.hideResults(); this.hud.hidden = false; }
 
-  update(client: GameClient, opts: { spectating: boolean; hint: string; scoreboard: boolean }) {
+  update(client: GameClient, opts: { spectating: boolean; hint: string; scoreboard: boolean; reveal?: boolean }) {
     const r = client.round;
     if (!r) return;
     const now = performance.now();
@@ -208,10 +208,10 @@ export class Overlay {
     setText(this.parts.hint, opts.hint);
     this.parts.hint.hidden = !opts.hint;
 
-    // The seeker sees nothing but the countdown while hiders hide.
-    const blind = seeker && phase === 'hiding';
-    this.blackout.hidden = !blind;
-    if (blind) setText(this.blackout, `Hiders are hiding… ${formatTime(client.timeLeft(now))}`);
+    // While hiders hide, the seeker sees only the bare map (no players) and a countdown.
+    const preview = seeker && phase === 'hiding';
+    this.blackout.hidden = !preview;
+    if (preview) setText(this.blackout, `Hiders are hiding… ${formatTime(client.timeLeft(now))} · Study the map: every object you see now is real.`);
 
     if (phase === 'roundEnd' && r.res) {
       this.banner.hidden = false;
@@ -219,6 +219,7 @@ export class Overlay {
     } else this.banner.hidden = true;
 
     this.scoreboard.hidden = !opts.scoreboard;
+    this.scoreboard.classList.toggle('side', !!opts.reveal); // keep the revealed map clear
     if (opts.scoreboard) this.renderScores(this.scoreboard, client);
     if (!this.toast.hidden && now > this.toastUntil) this.toast.hidden = true;
   }
