@@ -95,4 +95,23 @@ describe('HostSim', () => {
     host.peer(2, false);
     expect(host.state.phase).toBe('matchEnd');
   });
+
+  it('sends the disguise cooldown only to the hider it belongs to', () => {
+    const { host } = setup();
+    const st = host.state;
+    st.round!.endsAt = st.now;
+    host.update(); // seeking
+    expect(st.phase).toBe('seeking');
+    const hider = st.players.find(p => p.role === 'hider')!;
+    const other = st.players.find(p => p.role === 'hider' && p.seat !== hider.seat)!;
+    hider.x = map.props[1].x + 32; hider.y = map.props[1].y;
+    if (hider.disguise === 'chair') { hider.x = map.props[0].x - 32; hider.y = map.props[0].y; }
+    const target = hider.disguise === 'chair' ? 0 : 1;
+    host.receive(hider.seat, { t: 'disguise', propIndex: target });
+    expect(hider.disguise).toBe(map.props[target].type.id);
+    const own = host.snapshotFor(hider.seat).players.find(p => p.s === hider.seat)!;
+    expect(own.cd).toBeGreaterThan(4900);
+    expect(host.snapshotFor(other.seat).players.find(p => p.s === hider.seat)!.cd).toBeUndefined();
+    expect(host.snapshotFor(st.round!.seekerSeat).players.find(p => p.s === hider.seat)!.cd).toBeUndefined();
+  });
 });

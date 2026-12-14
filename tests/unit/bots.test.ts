@@ -67,6 +67,29 @@ describe('hider bots', () => {
   }
 });
 
+describe('roaming hider bots', () => {
+  it('sometimes move to a new spot while seeking and blend in again', () => {
+    let moved = 0, settled = 0, blending = 0;
+    for (const id of ['house', 'school', 'warehouse'] as MapId[]) {
+      const m = match(id, 4, 11); // seat 1 bot seeks; to keep the round going, the test keeps it in its spawn
+      const map = getMap(id);
+      const nav = navFor(map);
+      const hold = () => { const s = m.p(1); [s.x, s.y] = centerOf(map.def.seekerSpawn as [number, number]); };
+      m.step(30 * TICK_HZ + 2);
+      const start = [2, 3, 4].map(s => [m.p(s).x, m.p(s).y]);
+      for (let i = 0; i < 175 * TICK_HZ && m.host.state.phase === 'seeking'; i++) { hold(); m.step(); }
+      [2, 3, 4].forEach((s, i) => {
+        const p = m.p(s);
+        if (Math.hypot(p.x - start[i][0], p.y - start[i][1]) > TILE) moved++;
+        const bot = (m.driver as any).bots.find((b: any) => b.seat === s);
+        if (!bot.moving) { settled++; if (!outOfPlace(map, nav, p)) blending++; }
+      });
+    }
+    expect(moved).toBeGreaterThan(0);
+    expect(blending / Math.max(1, settled)).toBeGreaterThan(0.7);
+  });
+});
+
 describe('seeker bot', () => {
   it('shoots a hider that moves in view', () => {
     const m = match('house', 1); // seat 1 bot seeks, seat 2 is the human hider
@@ -118,6 +141,41 @@ describe('seeker bot', () => {
     // A fair fight: most still hiders are found after their whistles, and wrong guesses cost health.
     expect(found / hiders).toBeGreaterThan(0.4);
     expect(healthSpent).toBeGreaterThan(0);
+  });
+
+  it('spots a hider that changes disguise in view', () => {
+    const m = match('house', 1, 3); // seat 1 bot seeks, seat 2 is the human hider
+    const map = getMap('house');
+    const nav = navFor(map);
+    // A free tile with two different copyable objects in reach.
+    let spot: [number, number] | null = null, a = -1, b = -1;
+    for (let i = 0; i < nav.w * nav.h && !spot; i++) {
+      const tx = i % nav.w, ty = Math.floor(i / nav.w);
+      if (nav.occupied[i] || nav.blocked[i]) continue;
+      const [cx, cy] = centerOf([tx, ty]);
+      const near = map.props.filter(p => p.type.disguisable && p.type.w === 1 && p.type.h === 1 && Math.hypot(p.x - cx, p.y - cy) <= 40);
+      const other = near.find(p => p.type.id !== near[0]?.type.id);
+      if (near.length && other) { spot = [tx, ty]; a = near[0].index; b = other.index; }
+    }
+    expect(spot).not.toBeNull();
+    m.step(5);
+    const h = m.p(2);
+    [h.x, h.y] = centerOf(spot!);
+    m.host.receive(2, { t: 'disguise', propIndex: a });
+    m.step(30 * TICK_HZ);
+    expect(m.host.state.phase).toBe('seeking');
+    // Seeker three tiles away with a clear view, then give it a moment.
+    const seeker = m.p(1);
+    const free = [[3, 0], [-3, 0], [0, 3], [0, -3]].map(([dx, dy]) => [spot![0] + dx, spot![1] + dy])
+      .find(([x, y]) => !nav.blocked[y * nav.w + x])!;
+    [seeker.x, seeker.y] = centerOf(free as [number, number]);
+    m.step(2 * TICK_HZ);
+    expect(m.p(2).found).toBe(false); // well placed and still: not spotted yet
+    m.host.receive(2, { t: 'disguise', propIndex: b });
+    expect(h.disguise).toBe(map.props[b].type.id);
+    let found = false;
+    for (let i = 0; i < 4 * TICK_HZ && !found; i++) { m.step(); found = m.p(2).found; }
+    expect(found).toBe(true);
   });
 
   it('flags objects that are clearly out of place', () => {

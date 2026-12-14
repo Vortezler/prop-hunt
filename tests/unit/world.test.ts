@@ -129,14 +129,44 @@ describe('disguise', () => {
     expect(disguise(state, 1, 0)).toBe(false);
   });
 
-  it('locks the disguise when seeking starts but the hider can still move', () => {
+  it('switches freely while hiding', () => {
+    const state = match(2);
+    for (let i = 0; i < 3; i++) {
+      place(state, 2, 10, 3);
+      expect(disguise(state, 2, 0)).toBe(true);
+      place(state, 2, 3, 6);
+      expect(disguise(state, 2, 1)).toBe(true);
+    }
+  });
+
+  it('allows a switch while seeking, then waits 5 s before the next', () => {
     const state = match(2);
     place(state, 2, 10, 3);
     disguise(state, 2, 0);
     toSeeking(state);
     place(state, 2, 3, 6);
-    expect(disguise(state, 2, 1)).toBe(false);
+    expect(disguise(state, 2, 1)).toBe(true); // first change after hiding: allowed
+    expect(player(state, 2)!.disguise).toBe('chair');
+    place(state, 2, 10, 3);
+    expect(disguise(state, 2, 0)).toBe(false); // cooling down
+    run(state, 4.9);
+    place(state, 2, 10, 3);
+    expect(disguise(state, 2, 0)).toBe(false);
+    run(state, 0.2);
+    place(state, 2, 10, 3);
+    expect(disguise(state, 2, 0)).toBe(true);
     expect(player(state, 2)!.disguise).toBe('box');
+    // Copying what you already are does not use the cooldown.
+    run(state, 5.1);
+    place(state, 2, 10, 3);
+    expect(disguise(state, 2, 0)).toBe(false);
+    place(state, 2, 3, 6);
+    expect(disguise(state, 2, 1)).toBe(true);
+  });
+
+  it('lets hiders move while seeking', () => {
+    const state = match(2);
+    toSeeking(state);
     setInput(state, 2, { ...still, up: true });
     const y = player(state, 2)!.y;
     run(state, 0.2);

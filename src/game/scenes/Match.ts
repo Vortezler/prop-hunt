@@ -127,9 +127,10 @@ export class Match extends Phaser.Scene {
     const hider = !!me && me.r === 0;
     const spectating = !!me && (!!me.f || !me.c) && client.phase !== 'matchEnd';
     this.target = null;
-    if (hider && !me!.f && client.phase === 'hiding') {
-      this.target = nearestDisguise(client.map, client.x, client.y);
-      if (this.target && keys.take('KeyE')) this.session.sendAction({ t: 'disguise', propIndex: this.target.index });
+    const cooldown = client.phase === 'seeking' ? Math.max(0, client.disguiseReadyAt - now) : 0;
+    if (hider && !me!.f && (client.phase === 'hiding' || client.phase === 'seeking')) {
+      this.target = nearestDisguise(client.map, client.x, client.y, undefined, me!.d);
+      if (this.target && keys.take('KeyE') && cooldown <= 0) this.session.sendAction({ t: 'disguise', propIndex: this.target.index });
     } else keys.take('KeyE');
     if (keys.take('KeyR') && client.isSeeker()) this.session.sendAction({ t: 'reload' });
 
@@ -145,7 +146,12 @@ export class Match extends Phaser.Scene {
       const current = me?.d ? propType(me.d).name : null;
       hint = this.target ? `Press E to copy: ${this.target.type.name}` + (current ? ` (now: ${current})` : '')
         : current ? `Disguised as ${current}. Find another object to switch.` : 'Walk up to a small object and press E to copy it.';
-    } else if (client.phase === 'seeking' && hider && me?.d) hint = `You are a ${propType(me.d).name}. Blend in!`;
+    } else if (client.phase === 'seeking' && hider && me?.d) {
+      const current = propType(me.d).name;
+      hint = !this.target ? `You are a ${current}. Blend in, or walk up to another object to switch.`
+        : cooldown > 0 ? `Switch again in ${Math.ceil(cooldown / 1000)} s (now: ${current})`
+        : `Press E to copy: ${this.target.type.name} (now: ${current})`;
+    }
     else if (client.phase === 'seeking' && client.isSeeker()) hint = 'Click to shoot · R to reload · Hitting a real object costs 5 health';
     this.session.overlay.update(client, { spectating, hint, scoreboard: keys.scoreboard || client.phase === 'roundEnd' });
     if (client.phase !== this.lastPhase) {
@@ -259,7 +265,7 @@ export class Match extends Phaser.Scene {
           if (ev.seat === client.seat) playReload();
           break;
         case 'phase':
-          if (ev.phase === 'seeking') this.session.overlay.showToast(client.isSeeker() ? 'Go find them!' : 'Seeker released! Disguises are locked.');
+          if (ev.phase === 'seeking') this.session.overlay.showToast(client.isSeeker() ? 'Go find them!' : 'Seeker released! Switching disguise now has a 5 s cooldown.');
           if (ev.phase === 'hiding') { this.camX = 0; this.camY = 0; }
           break;
       }

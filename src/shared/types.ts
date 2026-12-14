@@ -44,6 +44,7 @@ export interface SnapPlayer {
   s: number; r: 0 | 1; // seat, role (1 = seeker)
   x: number; y: number; a: number; d: string | null; f: 0 | 1; c: 0 | 1; sc: number;
   h?: 1; // position hidden from this recipient
+  cd?: number; // ms until this hider may change disguise again (seeking only)
 }
 export interface SnapRound {
   i: number; m: MapId; p: Phase; left: number; hp: number; ammo: number; rl: number; res: RoundResult;

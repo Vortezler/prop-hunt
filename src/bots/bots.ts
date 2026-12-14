@@ -45,8 +45,11 @@ interface Bot {
   // hider
   spot?: Tile;
   copyProp?: number;
+  roamAt?: number; // while seeking: when to look for a new spot (ms)
+  moving: boolean;
+  disguiseTryAt: number;
   // seeker
-  seen: Map<number, { x: number; y: number }>;
+  seen: Map<number, { x: number; y: number; d: string | null }>;
   target?: { seat: number; readyAt: number; shots: number; until: number };
   investigate?: { x: number; y: number; budget: number; readyAt: number; arrived: boolean; until: number; candidates?: Candidate[] };
   noises: { x: number; y: number; budget: number }[]; // heard but not yet checked, oldest first
@@ -80,6 +83,7 @@ export class BotDriver {
     this.bots = seats.map(seat => ({
       seat, seq: 0, round: -1, walker: { path: [], lastX: 0, lastY: 0, stuck: 0 },
       seen: new Map(), ignore: new Map(), shotAt: new Set(), lastShotAt: -Infinity, repathAt: 0, noises: [],
+      moving: false, disguiseTryAt: 0,
     }));
   }
 
@@ -93,7 +97,12 @@ export class BotDriver {
   /** Events from the last host tick: the seeker bot listens for whistles and learns from its own shots. */
   hear(events: GameEvent[]) {
     for (const ev of events) {
-      if (ev.kind === 'whistle') this.heard.push({ x: ev.x, y: ev.y });
+      if (ev.kind === 'whistle') {
+        this.heard.push({ x: ev.x, y: ev.y });
+        // A hider bot that just whistled often moves away soon after.
+        const bot = this.bots.find(b => b.seat === ev.seat);
+        if (bot && this.rng() < 0.5) bot.roamAt = Math.min(bot.roamAt ?? Infinity, this.host.state.now + this.between([1500, 4000]));
+      }
       if (ev.kind === 'found') for (const bot of this.bots) if (bot.target?.seat === ev.seat) bot.target = undefined;
     }
   }
@@ -121,6 +130,9 @@ export class BotDriver {
     bot.walker = { path: [], lastX: 0, lastY: 0, stuck: 0 };
     bot.spot = undefined;
     bot.copyProp = undefined;
+    bot.roamAt = undefined;
+    bot.moving = false;
+    bot.disguiseTryAt = 0;
     bot.seen.clear();
     bot.target = undefined;
     bot.investigate = undefined;
@@ -178,32 +190,58 @@ export class BotDriver {
   private hider(bot: Bot, me: Player, map: CompiledMap, nav: Nav, dt: number) {
     const state = this.host.state;
     const round = state.round!;
-    if (state.phase !== 'hiding' || me.found) { this.input(bot, { up: false, down: false, left: false, right: false, aim: 0 }); return; }
-    const left = round.endsAt - state.now;
-    if (!bot.spot) this.chooseSpot(bot, me, map, nav, left);
-    const input = this.walk(bot, me, HIDER_SPEED, dt, 0);
-    this.input(bot, input);
-    const arrived = !bot.walker.path.length;
-    if (arrived && bot.copyProp !== undefined && !me.disguise) {
-      this.send(bot, { t: 'disguise', propIndex: bot.copyProp });
+    const now = state.now;
+    const still: InputState = { up: false, down: false, left: false, right: false, aim: 0 };
+    if (me.found) { this.input(bot, still); return; }
+    if (state.phase === 'hiding') {
+      const left = round.endsAt - now;
+      if (!bot.spot) this.chooseSpot(bot, me, map, nav, Math.max(3, Math.floor(((left / 1000 - 3) * HIDER_SPEED * 0.85) / TILE)));
+      this.input(bot, this.walk(bot, me, HIDER_SPEED, dt, 0));
+      if (!bot.walker.path.length && bot.copyProp !== undefined && map.props[bot.copyProp].type.id !== me.disguise) {
+        this.send(bot, { t: 'disguise', propIndex: bot.copyProp });
+      }
+      // Running out of time: copy whatever is in reach.
+      if (!me.disguise && left < 1500) {
+        const near = nearestDisguisable(map, me.x, me.y);
+        if (near) this.send(bot, { t: 'disguise', propIndex: near.index });
+      }
+      return;
     }
-    // Running out of time: copy whatever is in reach.
-    if (!me.disguise && left < 1500) {
-      const near = nearestDisguisable(map, me.x, me.y);
-      if (near) this.send(bot, { t: 'disguise', propIndex: near.index });
+
+    // Seeking: now and then move to a new spot, but never while the seeker is in sight.
+    const seeker = player(state, round.seekerSeat);
+    const seekerSeen = !!seeker && Math.abs(seeker.x - me.x) <= VIEW_X && Math.abs(seeker.y - me.y) <= VIEW_Y
+      && lineOfSight(map, me.x, me.y, seeker.x, seeker.y);
+    bot.roamAt ??= now + this.between([25000, 70000]);
+    if (!bot.moving && now >= bot.roamAt) {
+      bot.roamAt = now + this.between([40000, 90000]);
+      if (!seekerSeen && this.chooseSpot(bot, me, map, nav, 14, 3)) bot.moving = true;
+    }
+    let input = still;
+    if (bot.moving) {
+      const close = seekerSeen && Math.hypot(seeker!.x - me.x, seeker!.y - me.y) <= 8 * TILE;
+      if (!close) input = this.walk(bot, me, HIDER_SPEED, dt, 0); // freeze while the seeker is close and in sight
+      if (!bot.walker.path.length) bot.moving = false;
+    }
+    this.input(bot, input);
+    // Settled at a new spot: copy the object beside it once the cooldown allows.
+    if (!bot.moving && bot.copyProp !== undefined && map.props[bot.copyProp].type.id !== me.disguise && now >= bot.disguiseTryAt) {
+      bot.disguiseTryAt = now + 500;
+      this.send(bot, { t: 'disguise', propIndex: bot.copyProp });
     }
   }
 
-  private chooseSpot(bot: Bot, me: Player, map: CompiledMap, nav: Nav, leftMs: number) {
+  /** Pick a free tile beside a copyable object, between minTiles and maxTiles away; false when none fits. */
+  private chooseSpot(bot: Bot, me: Player, map: CompiledMap, nav: Nav, maxTiles: number, minTiles = 0): boolean {
     const r = reach(nav, tileOf(me.x, me.y));
-    const budget = Math.max(3, Math.floor(((leftMs / 1000 - 3) * HIDER_SPEED * 0.85) / TILE));
-    const taken = this.reserved.get(bot.round) ?? [];
+    const budget = maxTiles;
+    const taken = (this.reserved.get(bot.round) ?? []).filter(t => t !== bot.spot);
     const [sx, sy] = map.def.seekerSpawn;
     const options: { tile: Tile; prop: number; weight: number }[] = [];
     for (let ty = 1; ty < nav.h - 1; ty++) for (let tx = 1; tx < nav.w - 1; tx++) {
       const i = ty * nav.w + tx;
       const d = r.dist[i];
-      if (d < 0 || d > budget || nav.occupied[i] || !walkable(nav, tx, ty)) continue;
+      if (d < minTiles || d > budget || nav.occupied[i] || !walkable(nav, tx, ty)) continue;
       if (Math.abs(tx - sx) + Math.abs(ty - sy) < 4) continue;
       if (taken.some(([ox, oy]) => Math.abs(ox - tx) + Math.abs(oy - ty) < 4)) continue;
       for (const [nx, ny] of [[tx + 1, ty], [tx - 1, ty], [tx, ty + 1], [tx, ty - 1]]) {
@@ -217,7 +255,7 @@ export class BotDriver {
         options.push({ tile: [tx, ty], prop: index, weight: copies });
       }
     }
-    if (!options.length) { bot.spot = tileOf(me.x, me.y); return; }
+    if (!options.length) { bot.spot ??= tileOf(me.x, me.y); return false; }
     let pick = this.rng() * options.reduce((s, o) => s + o.weight, 0);
     let choice = options[0];
     for (const o of options) { pick -= o.weight; if (pick <= 0) { choice = o; break; } }
@@ -226,6 +264,7 @@ export class BotDriver {
     taken.push(choice.tile);
     this.reserved.set(bot.round, taken);
     bot.walker.path = pathTo(nav, r, choice.tile) ?? [];
+    return true;
   }
 
   // ---------------------------------------------------------------- seeker
@@ -240,12 +279,14 @@ export class BotDriver {
     for (const h of state.players) {
       if (h.role !== 'hider' || h.found || !h.connected) { bot.seen.delete(h.seat); continue; }
       const last = bot.seen.get(h.seat);
-      bot.seen.set(h.seat, { x: h.x, y: h.y });
+      bot.seen.set(h.seat, { x: h.x, y: h.y, d: h.disguise });
       if ((bot.ignore.get(h.seat) ?? 0) > now || bot.target?.seat === h.seat) continue;
       const moved = !!last && Math.hypot(h.x - last.x, h.y - last.y) > 0.5;
+      // Seeing an object turn into a different object gives a hider away too.
+      const changed = !!last && last.d !== h.disguise;
       const dist = Math.hypot(h.x - me.x, h.y - me.y);
       const visible = Math.abs(h.x - me.x) <= VIEW_X && Math.abs(h.y - me.y) <= VIEW_Y && lineOfSight(map, me.x, me.y, h.x, h.y);
-      if (visible && !bot.target && (moved || !h.disguise || (dist <= NOTICE_RANGE && outOfPlace(map, navFor(map), h)))) {
+      if (visible && !bot.target && (moved || changed || !h.disguise || (dist <= NOTICE_RANGE && outOfPlace(map, navFor(map), h)))) {
         bot.target = { seat: h.seat, readyAt: now + this.between(REACTION_MS), shots: 0, until: now + 8000 };
         bot.investigate = undefined;
       } else if (moved && dist <= FOOTSTEP_RANGE && !bot.target) {

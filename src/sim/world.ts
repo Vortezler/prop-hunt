@@ -1,6 +1,6 @@
 // Pure game rules. No Phaser, no network. Times are host milliseconds.
 import {
-  BODY_SIZE, DISGUISE_RANGE, FIRE_DELAY, FIRE_TOLERANCE, HIDER_SPEED, MAG_SIZE, MISS_COST,
+  BODY_SIZE, DISGUISE_COOLDOWN, DISGUISE_RANGE, FIRE_DELAY, FIRE_TOLERANCE, HIDER_SPEED, MAG_SIZE, MISS_COST,
   RELOAD_SECONDS, ROUND_END_SECONDS, ROUND_LENGTHS, SCORE_FIND, SCORE_FIND_ALL, SCORE_SURVIVE,
   SEEKER_HEALTH, SEEKER_SPEED, SHOT_RANGE, TILE, WHISTLE_INTERVAL, WHISTLE_STAGGER, MIN_PLAYERS,
 } from '../shared/constants';
@@ -185,6 +185,8 @@ export interface MatchState {
   lastShotAt: number;
   inputs: Record<number, InputState>;
   whistles: { at: number; seat: number }[];
+  /** While seeking: when each hider may change disguise again (ms). */
+  disguiseReadyAt: Record<number, number>;
   rng: number;
   maps: MapResolver;
 }
@@ -207,7 +209,7 @@ export function createMatch(settings: Settings, roster: RosterEntry[], maps: Map
   }));
   return {
     now: 0, settings, phase: 'lobby', players, order: [], mapOrder: [], turn: 0, round: null,
-    lastShotAt: -Infinity, inputs: {}, whistles: [], rng: seed | 0, maps,
+    lastShotAt: -Infinity, inputs: {}, whistles: [], disguiseReadyAt: {}, rng: seed | 0, maps,
   };
 }
 
@@ -253,6 +255,7 @@ function startRound(state: MatchState): GameEvent[] {
   state.phase = 'hiding';
   state.lastShotAt = -Infinity;
   state.whistles = [];
+  state.disguiseReadyAt = {};
   return [{ kind: 'phase', phase: 'hiding', round: state.turn, result: null }];
 }
 
@@ -330,11 +333,12 @@ export function speedOf(p: Player) {
 }
 
 /** Nearest disguisable prop within range of a point, or null. */
-export function nearestDisguise(map: CompiledMap, x: number, y: number, range = DISGUISE_RANGE) {
+/** Nearest copyable prop in reach, skipping the kind named in `except` (what you already are). */
+export function nearestDisguise(map: CompiledMap, x: number, y: number, range = DISGUISE_RANGE, except: string | null = null) {
   let best: PropInstance | null = null;
   let bestD = range;
   for (const prop of map.props) {
-    if (!prop.type.disguisable) continue;
+    if (!prop.type.disguisable || prop.type.id === except) continue;
     const d = Math.hypot(prop.x - x, prop.y - y);
     if (d <= bestD) { best = prop; bestD = d; }
   }
@@ -344,11 +348,17 @@ export function nearestDisguise(map: CompiledMap, x: number, y: number, range = 
 export function disguise(state: MatchState, seat: number, propIndex: number): boolean {
   const p = player(state, seat);
   const map = currentMap(state);
-  if (!p || !map || state.phase !== 'hiding' || p.role !== 'hider' || p.found || !p.connected) return false;
+  const seeking = state.phase === 'seeking';
+  if (!p || !map || (state.phase !== 'hiding' && !seeking) || p.role !== 'hider' || p.found || !p.connected) return false;
   if (!Number.isInteger(propIndex)) return false;
   const prop = map.props[propIndex];
   // A little slack covers movement between the guest's key press and the host tick.
   if (!prop || !prop.type.disguisable || Math.hypot(prop.x - p.x, prop.y - p.y) > DISGUISE_RANGE + 12) return false;
+  if (seeking) {
+    // Free while hiding; once the seeker is out, each change starts a cooldown.
+    if (prop.type.id === p.disguise || state.now < (state.disguiseReadyAt[seat] ?? 0)) return false;
+    state.disguiseReadyAt[seat] = state.now + DISGUISE_COOLDOWN * 1000;
+  }
   p.disguise = prop.type.id;
   return true;
 }

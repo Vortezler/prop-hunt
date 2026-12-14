@@ -31,6 +31,38 @@ test('solo play against bots from the start page', async ({ page }) => {
   await expect.poll(() => page.evaluate(() => (window as any).propHunt.host.state.phase), { timeout: 15000 }).toBe('hiding');
   await page.evaluate(() => { const st = (window as any).propHunt.host.state; st.round.endsAt = st.now; });
   await expect.poll(() => page.evaluate(() => (window as any).propHunt.client?.phase)).toBe('seeking');
+  // You hide this round: switching disguise while seeking has a 5 s cooldown.
+  const spot = await page.evaluate(() => {
+    const s = (window as any).propHunt; const st = s.host.state; const map = st.maps(st.round.map);
+    for (let ty = 1; ty < 29; ty++) for (let tx = 1; tx < 39; tx++) {
+      const cx = (tx + 0.5) * 32, cy = (ty + 0.5) * 32;
+      if (map.def.grid[ty][tx] === '#' || map.props.some((p: any) => Math.abs(p.x - cx) < 32 && Math.abs(p.y - cy) < 32 && p.type.solid)) continue;
+      const near = map.props.filter((p: any) => p.type.disguisable && Math.hypot(p.x - cx, p.y - cy) <= 40);
+      const kinds = [...new Set(near.map((p: any) => p.type.id))];
+      if (kinds.length >= 2 && !map.props.some((p: any) => Math.abs(p.x - cx) < 16 && Math.abs(p.y - cy) < 16)) {
+        const me = st.players.find((p: any) => p.seat === 1);
+        me.x = cx; me.y = cy;
+        me.disguise = map.disguisable.find((k: string) => !kinds.includes(k));
+        return kinds;
+      }
+    }
+    return null;
+  });
+  expect(spot).not.toBeNull();
+  await page.locator('#game canvas').click({ position: { x: 5, y: 5 } }).catch(() => {});
+  await expect(page.locator('.hud-hint')).toContainText('Press E to copy', { timeout: 5000 });
+  await page.keyboard.press('KeyE');
+  await expect.poll(() => page.evaluate(k => k.includes((window as any).propHunt.host.state.players[0].disguise), spot!)).toBe(true);
+  await expect(page.locator('.hud-hint')).toContainText('Switch again in', { timeout: 5000 });
+  const first = await page.evaluate(() => (window as any).propHunt.host.state.players[0].disguise);
+  expect(spot).toContain(first);
+  await page.keyboard.press('KeyE'); // still cooling down: nothing changes
+  await page.waitForTimeout(500);
+  expect(await page.evaluate(() => (window as any).propHunt.host.state.players[0].disguise)).toBe(first);
+  await expect(page.locator('.hud-hint')).toContainText('Press E to copy', { timeout: 7000 });
+  await page.keyboard.press('KeyE');
+  await expect.poll(() => page.evaluate(() => (window as any).propHunt.host.state.players[0].disguise)).not.toBe(first);
+
   const seeker = () => page.evaluate(() => { const st = (window as any).propHunt.host.state; const p = st.players.find((q: any) => q.seat === st.round.seekerSeat); return [p.x, p.y]; });
   const start = await seeker();
   await expect.poll(async () => { const [x, y] = await seeker(); return Math.hypot(x - start[0], y - start[1]); }, { timeout: 10000 }).toBeGreaterThan(64);

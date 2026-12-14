@@ -24,6 +24,8 @@ export const HIDER_SPEED = 140; // px/s
 export const BODY_SIZE = 22; // px, movement box and undisguised hit box
 
 export const DISGUISE_RANGE = 1.5 * TILE;
+/** Seconds between disguise changes once seeking starts (none while hiding). */
+export const DISGUISE_COOLDOWN = 5;
 
 export const SEEKER_HEALTH = 100;
 export const MISS_COST = 5; // health lost when a shot hits a real object

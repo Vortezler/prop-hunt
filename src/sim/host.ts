@@ -199,8 +199,10 @@ export class HostSim {
     };
   }
 
-  private snapPlayers(hideFrom: number | null): SnapPlayer[] {
+  /** Cooldown is sent only to the hider it belongs to (relay snapshots: every relayed seat). */
+  private snapPlayers(hideFrom: number | null, cooldownFor: (seat: number) => boolean = () => false): SnapPlayer[] {
     const hiding = this.state.phase === 'hiding';
+    const seeking = this.state.phase === 'seeking';
     return this.state.players.map(p => {
       const hidden = hiding && hideFrom !== null && p.role === 'hider';
       const sp: SnapPlayer = {
@@ -210,6 +212,8 @@ export class HostSim {
         f: p.found ? 1 : 0, c: p.connected ? 1 : 0, sc: p.score,
       };
       if (hidden) sp.h = 1;
+      const cd = seeking ? Math.ceil((this.state.disguiseReadyAt[p.seat] ?? 0) - this.state.now) : 0;
+      if (cd > 0 && cooldownFor(p.seat)) sp.cd = cd;
       return sp;
     });
   }
@@ -219,7 +223,7 @@ export class HostSim {
     const seeker = this.state.round?.seekerSeat === seat;
     return {
       t: 'snap', tick: this.tick, ackSeq: this.ackFor(seat),
-      players: this.snapPlayers(seeker ? seat : null), round: this.snapRound(),
+      players: this.snapPlayers(seeker ? seat : null, s => s === seat), round: this.snapRound(),
     };
   }
 
@@ -229,7 +233,7 @@ export class HostSim {
     for (const p of this.state.players) if (this.link.isRelayed(p.seat)) acks[p.seat] = this.ackFor(p.seat);
     const snap: HostMessage & { t: 'snap' } = {
       t: 'snap', tick: this.tick, ackSeq: -1, acks,
-      players: this.snapPlayers(null), round: this.snapRound(),
+      players: this.snapPlayers(null, s => this.link.isRelayed(s)), round: this.snapRound(),
       ev: this.recent.map(r => r.ev),
     };
     while (JSON.stringify(snap).length > MAX_PACKET_CHARS && snap.ev!.length) snap.ev!.shift();

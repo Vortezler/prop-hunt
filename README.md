@@ -8,7 +8,7 @@ A 2D top-down Prop Hunt for 2–6 players, played from a [Game Hub](https://kumo
 
 - Everyone takes one turn as the seeker, in seat order. The host picks a map (or Rotate) and a round length on the setup screen.
 - **Hiding** (20/30/45 s): the seeker's screen is black and the seeker cannot move. Hiders walk up to an object and copy it. They can keep changing disguise until hiding ends.
-- **Seeking** (2/3/5 min): disguises lock. Hiders can still move. Every 60 seconds each hider whistles, a few seconds apart, and the sound comes from where they are.
+- **Seeking** (2/3/5 min): hiders can still move and change disguise, but after each change they must wait 5 seconds before the next (changes while hiding are free). Every 60 seconds each hider whistles, a few seconds apart, and the sound comes from where they are.
 - The seeker starts with 100 health and a 17-round magazine. Hitting a real object costs 5 health; hitting a wall is free. A hit on a hider finds them, and found hiders spectate.
 - The round ends when every hider is found, the timer runs out, or the seeker's health reaches 0.
 - Points: 1 per hider found and 2 more for finding everyone; 2 to each hider still hidden when time runs out or the seeker's health reaches 0. Highest total after the last round wins.
@@ -21,7 +21,7 @@ A 2D top-down Prop Hunt for 2–6 players, played from a [Game Hub](https://kumo
 | Mouse | Aim |
 | Click | Shoot (seeker) |
 | R | Reload (seeker) |
-| E | Copy the highlighted object (hider, while hiding) |
+| E | Copy the highlighted object (hider; 5 s cooldown while seeking) |
 | Tab (hold) | Scoreboard |
 
 Click the game once so it has keyboard focus.
@@ -30,8 +30,8 @@ Click the game once so it has keyboard focus.
 
 Open https://vortezler.github.io/prop-hunt/, type a name, choose 1–5 computer players and press **Play against bots**. Everything runs in your browser. `?solo=1&bots=3` skips the start page.
 
-- **Hider bots** pick one spot during hiding: a free tile beside an object of the same kind. They walk there, copy it, and stay still.
-- **The seeker bot** only uses what a player could see or hear. It shoots a hider it sees moving on its screen. It shoots an object close by that is clearly out of place: off the tile grid, inside furniture, left on a hider spawn point, or with nothing of the same kind nearby. When it hears a whistle, or footsteps close by, it walks over and shoots the objects nearest the sound. Wrong guesses cost it health like anyone else.
+- **Hider bots** pick a spot during hiding: a free tile beside an object of the same kind. They walk there and copy it. While seeking they sometimes move to a new spot (often just after whistling, and never while the seeker is in sight) and copy the object there.
+- **The seeker bot** only uses what a player could see or hear. It shoots a hider it sees moving, or changing into a different object, on its screen. It shoots an object close by that is clearly out of place: off the tile grid, inside furniture, left on a hider spawn point, or with nothing of the same kind nearby. When it hears a whistle, or footsteps close by, it walks over and shoots the objects nearest the sound. Wrong guesses cost it health like anyone else.
 
 ## Playing through Game Hub
 

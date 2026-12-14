@@ -38,6 +38,8 @@ export class GameClient {
   private haveSelf = false;
   private history: { seq: number; input: InputState; x: number; y: number }[] = [];
   smoothX = 0; smoothY = 0; // visual correction offset
+  /** performance.now() when this hider may change disguise again while seeking. */
+  disguiseReadyAt = 0;
   lastShotAt = -Infinity;
   relayed = false;
 
@@ -117,6 +119,7 @@ export class GameClient {
 
     const me = this.players.get(this.seat);
     if (!me) return;
+    this.disguiseReadyAt = me.cd ? now + me.cd : 0;
     const ack = msg.acks ? msg.acks[this.seat] ?? -1 : msg.ackSeq;
     if (!this.haveSelf || !this.canMove() || ack < 0) {
       this.x = me.x; this.y = me.y; this.haveSelf = true;
