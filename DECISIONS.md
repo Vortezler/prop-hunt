@@ -44,3 +44,14 @@ Choices made where the build plan was silent or had to bend.
 - Playwright drives Microsoft Edge (`channel: 'msedge'`) on Windows because Playwright's own Chromium download is not installed here; CI on Linux uses the bundled browser. Set `PROP_HUNT_BROWSER_CHANNEL` to override.
 - `window.propHunt` exposes the session for tests (host state, client). It holds nothing secret: the host already has the whole state.
 - The playtest pause was skipped because the user was away and asked me to keep deciding; four Playwright tests stand in for it (full Rotate match, guest leaving, disguise pixel match, lag 150 ms / loss 5%).
+
+## Phase 5: Networking
+
+- `src/net/peers.ts` is CS Web's `PeerMatch` generalised to one link per guest. Each link has two data channels: `state` (unordered, no retransmits) for snapshots and input, `events` (reliable, ordered) for everything else. Same STUN servers and setup-message shape (`ready`/`offer`/`answer`/`relay`/`relay-ready`, epoch UUIDs, at most 24 candidates).
+- Port protocol (game side in `src/net/hub.ts`, header comment lists every message): the hub page answers `prop-hunt-ready` with `prop-hunt-connect` carrying `host`, `self` (user id), `hostId` and `members`. Setup messages and relay packets name a `peer` (user id) because the host talks to several guests.
+- Seats are assigned by the host's game, not the hub: the host is seat 1 and each guest gets the lowest free seat 2-6 on first contact, kept for the life of the lobby so a reload or rejoin returns the same seat. The host tells each guest its seat and the roster over the link.
+- Relay: the host has one shared lane. Every 200 ms (5 Hz) it sends at most one packet holding the latest relay snapshot plus any queued reliable messages (welcome, roster, setup) addressed to a relayed guest by user id, capped under 16,000 characters. Guests send on their own lane. All relayed guests share one host lane epoch.
+- Known limitation: the shared lane is readable by every lobby member, so while a relayed seeker is blacked out during hiding, hider positions are in packets the seeker's browser receives (not drawn). Hiding them would break relayed hiders' own movement correction. Direct WebRTC players are unaffected.
+- The setup screen's Start button no longer uses a `<form>`: the hub frame is sandboxed without `allow-forms`, which blocks form submission. Found by the hub-frame test.
+- No local Supabase (Docker missing), so the bridge is tested against `tests/browser/fake-hub.html`, a stand-in hub page with the same port protocol over a `BroadcastChannel`, served from a real loopback server on port 4175 (a `page.route` page is blocked from framing 127.0.0.1 by Chromium's local network access checks). `block=1` drops offers and answers to force the 18 s relay fallback.
+- Leaving inside the hub only posts `exit`; the hub page removes the frame. Opened outside the hub, leaving navigates to the hub.

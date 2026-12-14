@@ -11,7 +11,7 @@ html, body { margin: 0; height: 100%; background: #1b1d24; color: #eee; font: 15
   border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5); }
 .panel h1 { margin: 0 0 12px; font-size: 26px; color: var(--accent); }
 .panel .lead { font-size: 18px; }
-.panel form { display: grid; gap: 6px; margin: 12px 0; }
+.panel .settings { display: grid; gap: 6px; margin: 12px 0; }
 .panel label { font-weight: 600; margin-top: 6px; }
 select, .button, .secondary { font: inherit; padding: 8px 12px; border-radius: 6px; }
 select { background: #262a35; color: #eee; border: 1px solid var(--line); }

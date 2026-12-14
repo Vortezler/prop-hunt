@@ -12,7 +12,7 @@ type Wire =
   | { k: 'hb'; id: string }
   | { k: 'roster'; entries: RosterEntry[]; seats: Record<string, number> }
   | { k: 'msg'; from: number; to: number; data: unknown }
-  | { k: 'relay'; data: unknown }
+  | { k: 'relay'; to?: number; data: unknown }
   | { k: 'end'; message: string };
 
 const HEARTBEAT_MS = 1000;
@@ -119,7 +119,7 @@ export class LocalTransport implements Transport {
       } else if (msg.k === 'msg' && msg.to === this.seat) {
         this.hostSeenAt = Date.now();
         if (!this.opts.relay) this.on.message?.(msg.from, msg.data);
-      } else if (msg.k === 'relay' && this.opts.relay && this.seat) {
+      } else if (msg.k === 'relay' && this.opts.relay && this.seat && (msg.to === undefined || msg.to === this.seat)) {
         this.hostSeenAt = Date.now();
         this.on.message?.(this.hostSeat, msg.data);
       } else if (msg.k === 'end') {
@@ -153,9 +153,10 @@ export class LocalTransport implements Transport {
 
   send(seat: number, data: object, reliable: boolean) {
     const to = this.isHost ? seat : this.hostSeat;
-    if (this.isHost && this.relayed.has(seat)) return; // relayed guests only hear the shared lane
-    if (!this.isHost && this.opts.relay) {
-      // Relay guests still send through the channel; the budget is enforced by the session.
+    if (this.isHost && this.relayed.has(seat)) {
+      // Relayed guests only hear the shared lane; reliable messages ride it addressed to one seat.
+      if (reliable) this.post({ k: 'relay', to: seat, data: JSON.parse(JSON.stringify(data)) });
+      return;
     }
     this.post({ k: 'msg', from: this.seat, to, data: JSON.parse(JSON.stringify(data)) }, !reliable);
   }

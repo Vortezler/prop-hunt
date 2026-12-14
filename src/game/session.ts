@@ -196,7 +196,9 @@ export class Session {
   sendInput(msg: InputMsg) {
     if (this.isHost) { this.host?.receive(this.transport.seat, msg); return; }
     const now = performance.now();
-    if (this.transport.isRelayed(this.transport.seat)) {
+    const relayed = this.transport.isRelayed(this.transport.seat);
+    if (this.client) this.client.relayed = relayed;
+    if (relayed) {
       // Relay budget: only on change, at most RELAY_HZ, plus a slow keepalive.
       const prev = this.lastSent;
       const changed = !prev || prev.up !== msg.up || prev.down !== msg.down || prev.left !== msg.left

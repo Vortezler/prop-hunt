@@ -1,0 +1,75 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Fake Game Hub</title>
+<style>body{margin:0;background:#111}iframe{width:960px;height:544px;border:0;display:block}</style></head>
+<body>
+<div id="frame"></div>
+<script>
+// Test stand-in for the Game Hub page: same port protocol as src/prop-hunt-room.js,
+// with a BroadcastChannel instead of Supabase. Query: self, host (user id), members
+// (id:name,...), block=1 drops WebRTC offers/answers so the relay takes over.
+const q = new URLSearchParams(location.search);
+const self = q.get('self');
+const hostId = q.get('host');
+let members = q.get('members').split(',').map(s => { const [id, name] = s.split(':'); return { id, name }; });
+const block = q.get('block') === '1';
+const game = q.get('game') || 'http://127.0.0.1:5178/prop-hunt/';
+const bus = new BroadcastChannel('fake-hub-' + q.get('room'));
+const launch = crypto.randomUUID();
+let port = null;
+let relay = false;
+window.hubLog = [];
+
+const frame = document.createElement('iframe');
+frame.setAttribute('sandbox', 'allow-scripts allow-same-origin');
+frame.src = game + '#' + new URLSearchParams({ 'game-hub': launch, parent: location.origin });
+document.querySelector('#frame').append(frame);
+
+window.addEventListener('message', event => {
+  if (event.source !== frame.contentWindow || event.data?.type !== 'prop-hunt-ready' || event.data.launch !== launch) return;
+  const channel = new MessageChannel();
+  port = channel.port1;
+  port.onmessage = ({ data }) => {
+    window.hubLog.push(data.type);
+    if (data.type === 'signal') {
+      if (block && (data.message.kind === 'offer' || data.message.kind === 'answer')) return;
+      bus.postMessage({ k: 'signal', from: self, to: data.peer, message: data.message });
+    } else if (data.type === 'relay-start') {
+      relay = true;
+      bus.postMessage({ k: 'relay-start', from: self });
+      openLanes();
+    } else if (data.type === 'relay-packet') {
+      const text = JSON.stringify(data.envelope);
+      if (text.length > 16000) { window.hubLog.push('oversize'); return; }
+      window.relayCount = (window.relayCount || 0) + 1;
+      bus.postMessage({ k: 'lane', from: self, envelope: data.envelope });
+    } else if (data.type === 'exit') {
+      bus.postMessage({ k: 'exit', from: self });
+      frame.remove();
+    }
+  };
+  frame.contentWindow.postMessage({ type: 'prop-hunt-connect', launch, host: self === hostId, self, hostId, members }, event.origin, [channel.port2]);
+});
+
+function openLanes() {
+  if (!port) return;
+  // Host reads every guest lane; a guest reads the host lane.
+  const peers = self === hostId ? members.filter(m => m.id !== self).map(m => m.id) : [hostId];
+  setTimeout(() => port?.postMessage({ type: 'relay-open', peers }), 50);
+}
+
+bus.onmessage = ({ data }) => {
+  if (!port) return;
+  if (data.k === 'signal' && data.to === self) port.postMessage({ type: 'signal', peer: data.from, message: data.message });
+  else if (data.k === 'relay-start' && relay) openLanes();
+  else if (data.k === 'relay-start' && !relay) { relay = true; openLanes(); }
+  else if (data.k === 'lane' && relay && (self === hostId ? data.from !== self : data.from === hostId)) {
+    port.postMessage({ type: 'relay-packet', peer: data.from, envelope: data.envelope });
+  } else if (data.k === 'exit') {
+    if (data.from === hostId) port.postMessage({ type: 'ended', message: 'The host left the lobby.' });
+    else { members = members.filter(m => m.id !== data.from); port.postMessage({ type: 'roster', members }); }
+  }
+};
+</script>
+</body>
+</html>

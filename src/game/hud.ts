@@ -108,7 +108,8 @@ export class Overlay {
     panel.append(list);
     this.renderRoster(list, opts.roster);
     if (opts.isHost) {
-      const form = el('form', 'settings');
+      // A div, not a form: the hub's sandboxed iframe (no allow-forms) blocks form submission.
+      const form = el('div', 'settings');
       const mapLabel = el('label', '', 'Map');
       const map = el('select');
       map.id = 'setup-map';
@@ -130,7 +131,7 @@ export class Overlay {
       }
       length.value = opts.settings.length;
       const start = el('button', 'button', 'Start match');
-      start.type = 'submit';
+      start.type = 'button';
       start.id = 'setup-start';
       const connected = opts.roster.filter(r => r.connected).length;
       start.disabled = connected < MIN_PLAYERS;
@@ -139,10 +140,7 @@ export class Overlay {
         : 'Everyone takes one turn as the seeker, in seat order.');
       const warn = el('p', 'hint warn', 'You are the host: keep this tab open and visible until the match ends.');
       form.append(mapLabel, map, lenLabel, length, start);
-      form.onsubmit = e => {
-        e.preventDefault();
-        opts.onStart?.({ map: map.value as MapChoice, length: length.value as RoundLength });
-      };
+      start.onclick = () => opts.onStart?.({ map: map.value as MapChoice, length: length.value as RoundLength });
       panel.append(form, note, warn);
     } else {
       panel.append(el('p', 'hint', opts.message ?? 'Waiting for the host to choose a map and start.'));
@@ -162,7 +160,7 @@ export class Overlay {
     const start = panel.querySelector('#setup-start') as HTMLButtonElement | null;
     const connected = roster.filter(r => r.connected).length;
     if (start) start.disabled = connected < MIN_PLAYERS;
-    const note = panel.querySelector('form + .hint');
+    const note = panel.querySelector('.settings + .hint');
     if (note) note.textContent = connected < MIN_PLAYERS
       ? 'Waiting for at least one more player to open the match.'
       : 'Everyone takes one turn as the seeker, in seat order.';
