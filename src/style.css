@@ -49,3 +49,5 @@ th, td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--line
 td:last-child, th:last-child { text-align: right; }
 tr.away { opacity: 0.5; }
 [hidden] { display: none !important; }
+.hud-relay { color: #f3c969; font-size: 12px; align-self: center; }
+.hud-relay[hidden] { display: none; }

@@ -65,3 +65,11 @@ Choices made where the build plan was silent or had to bend.
 - Rematch is in-game ("New match" on the results screen). The hub's `rematch` actions say to start another match from the game. New players cannot join a lobby once it is playing (the shared `join` rule).
 - The match stage reuses the hub's `cs-match-stage` / `cs-match-bar` classes instead of copying the CSS.
 - Not run: `npm run test:prop-hunt` and `tests/browser/prop-hunt.spec.js` need local Supabase, and Docker is not installed. Run instead: the hub's `npm test` (8 pass), a gated hub build (`frame-src` lists both games), a SQL parse of the migration with `libpg-query` (27 statements; the PL/pgSQL bodies were checked by hand against the CS Web adapter), and a throwaway Playwright harness that ran the hub's real `prop-hunt-room.js` and `prop-hunt-relay.js` against a fake Supabase client with the real game in the frame: three players, direct and relay, guest leave, host leave all passed. Measured there: host lane 4.75 packets/s, idle guest lanes about 1.4/s, about 95 RPC calls/min per tab while connecting.
+
+## Phase 7: Polish and release prep
+
+- Connection states: "Connecting to the Game Hub lobby…", "Still connecting…", "Connecting through the Game Hub relay…", "Reconnecting…", and the hub's close reason ("The host left the lobby.") on the end screen. Relayed players see a small **Relay** tag in the HUD.
+- The results table drops the per-round Role column (it showed the last round's role) and only marks players who left. A leftover toast no longer shows through the results panel.
+- Screenshots in `docs/screenshots/` come from a local three-tab match driven by Playwright.
+- The hub pull request description is drafted in `docs/hub-pull-request.md`; it is not opened.
+- GitHub: the user asked for a new public `prop-hunt` repository, a push, and `kumori1313` as a collaborator. Enabling GitHub Pages is the first release step in the plan and needs a separate go-ahead, so it is not turned on; until it is, the workflow's deploy job fails while its build and test job passes.

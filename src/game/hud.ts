@@ -51,7 +51,9 @@ export class Overlay {
     this.hud.hidden = true;
     for (const key of ['phase', 'timer', 'hiders', 'round']) this.parts[key] = el('span', 'hud-' + key);
     const top = el('div', 'hud-top');
-    top.append(this.parts.round, this.parts.phase, this.parts.timer, this.parts.hiders);
+    this.parts.relay = el('span', 'hud-relay', 'Relay');
+    this.parts.relay.title = 'Connected through the Game Hub relay: other players update less often.';
+    top.append(this.parts.round, this.parts.phase, this.parts.timer, this.parts.hiders, this.parts.relay);
     const seeker = el('div', 'hud-seeker');
     this.parts.healthBar = el('div', 'bar-fill');
     const bar = el('div', 'bar');
@@ -192,6 +194,7 @@ export class Overlay {
     setText(this.parts.timer, phase === 'matchEnd' ? '' : formatTime(client.timeLeft(now)));
     const hiders = [...client.players.values()].filter(p => !p.r && p.c && !p.f).length;
     setText(this.parts.hiders, `Hiders left: ${hiders}`);
+    this.parts.relay.hidden = !client.relayed;
     this.parts.seeker.hidden = !seeker || (phase !== 'seeking' && phase !== 'hiding');
     if (seeker) {
       setText(this.parts.health, `Health ${r.hp}`);
@@ -216,17 +219,18 @@ export class Overlay {
     if (!this.toast.hidden && now > this.toastUntil) this.toast.hidden = true;
   }
 
-  private renderScores(target: HTMLElement, client: GameClient) {
+  /** In a round the middle column is this round's role; on the results screen it only marks players who left. */
+  private renderScores(target: HTMLElement, client: GameClient, final = false) {
     const rows = [...client.players.values()].sort((a, b) => b.sc - a.sc || a.s - b.s);
     const table = el('table');
     const head = el('tr');
-    head.append(el('th', '', 'Player'), el('th', '', 'Role'), el('th', '', 'Score'));
+    head.append(el('th', '', 'Player'), el('th', '', final ? '' : 'Role'), el('th', '', 'Score'));
     table.append(head);
     for (const p of rows) {
       const tr = el('tr', p.c ? '' : 'away');
       const name = (client.names[p.s] ?? 'Player ' + p.s) + (p.s === client.seat ? ' (you)' : '');
-      tr.append(el('td', '', name), el('td', '', !p.c ? 'Left' : p.r ? 'Seeker' : p.f ? 'Found' : 'Hider'),
-        el('td', '', String(p.sc)));
+      const role = !p.c ? 'Left' : final ? '' : p.r ? 'Seeker' : p.f ? 'Found' : 'Hider';
+      tr.append(el('td', '', name), el('td', '', role), el('td', '', String(p.sc)));
       table.append(tr);
     }
     target.replaceChildren(el('h2', '', 'Scoreboard'), table);
@@ -239,6 +243,7 @@ export class Overlay {
     this.blackout.hidden = true;
     this.banner.hidden = true;
     this.scoreboard.hidden = true;
+    this.toast.hidden = true;
     if (!this.resultsPanel) {
       this.resultsPanel = el('section', 'panel results');
       this.root.append(this.resultsPanel);
@@ -246,7 +251,7 @@ export class Overlay {
     const panel = this.resultsPanel;
     panel.hidden = false;
     const scores = el('div');
-    this.renderScores(scores, client);
+    this.renderScores(scores, client, true);
     const best = Math.max(...[...client.players.values()].map(p => p.sc));
     const winners = [...client.players.values()].filter(p => p.sc === best).map(p => client.names[p.s] ?? 'Player ' + p.s);
     const title = el('h1', '', 'Match over');

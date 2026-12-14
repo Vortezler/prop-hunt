@@ -1,0 +1,80 @@
+# Prop Hunt
+
+A 2D top-down Prop Hunt for 2–6 players, played from a [Game Hub](https://kumori1313.github.io/game-hub/) lobby. Hiders disguise themselves as objects in a house, a school or a warehouse. The seeker has one pistol, and every shot that hits a real object costs health.
+
+![A hider disguised as a potted plant](docs/screenshots/hiding.png)
+
+## How a match works
+
+- Everyone takes one turn as the seeker, in seat order. The host picks a map (or Rotate) and a round length on the setup screen.
+- **Hiding** (20/30/45 s): the seeker's screen is black and the seeker cannot move. Hiders walk up to an object and copy it. They can keep changing disguise until hiding ends.
+- **Seeking** (2/3/5 min): disguises lock. Hiders can still move. Every 60 seconds each hider whistles, a few seconds apart, and the sound comes from where they are.
+- The seeker starts with 100 health and a 17-round magazine. Hitting a real object costs 5 health; hitting a wall is free. A hit on a hider finds them, and found hiders spectate.
+- The round ends when every hider is found, the timer runs out, or the seeker's health reaches 0.
+- Points: 1 per hider found and 2 more for finding everyone; 2 to each hider still hidden when time runs out or the seeker's health reaches 0. Highest total after the last round wins.
+
+## Controls
+
+| Key | Action |
+| --- | --- |
+| W A S D or arrow keys | Move (spectators move the camera) |
+| Mouse | Aim |
+| Click | Shoot (seeker) |
+| R | Reload (seeker) |
+| E | Copy the highlighted object (hider, while hiding) |
+| Tab (hold) | Scoreboard |
+
+Click the game once so it has keyboard focus.
+
+## Playing through Game Hub
+
+1. Open Game Hub, choose **Prop Hunt**, and create a lobby (public or code-only) or join one.
+2. When at least two players are in, the creator chooses **Start match**, then everyone chooses **Open match**.
+3. The creator picks the map and round length in the game and starts.
+
+The lobby creator's browser runs the match. **Keep that tab open and visible** until the match ends; the game warns the host when the tab is hidden. If the host leaves, the lobby closes. If another player leaves, the match goes on without them, and a player who reloads the game gets their seat back.
+
+Players connect to the host directly (WebRTC). If a direct connection cannot be made within 18 seconds, that player switches to the Game Hub relay, which updates less often; the HUD shows **Relay**.
+
+## Run locally
+
+Needs Node 22.12 or newer.
+
+```sh
+npm ci
+npm run dev        # http://127.0.0.1:5178/prop-hunt/
+```
+
+Without a hub you can play in several tabs of the dev server:
+
+- Host: `http://127.0.0.1:5178/prop-hunt/?dev=local&host=1&name=Ana`
+- Guests: `http://127.0.0.1:5178/prop-hunt/?dev=local&name=Ben`
+
+Add `&lag=150&loss=5` to simulate a slow connection, `&relay=1` on a guest for relay rates, and `&room=abc` on every tab to run separate games. Local mode exists only in dev builds.
+
+To play through a local Game Hub, see `docs/prop-hunt.md` in the Game Hub repository (branch `add-prop-hunt`).
+
+## Checks
+
+```sh
+npm test               # rule, host-authority and hub-bridge unit tests (Vitest)
+npm run check:maps     # map size, prop counts, spawns, reachability
+npm run test:browser   # Playwright: full local match, lag, disguise pixels, hub frame over WebRTC and relay
+npm run build          # type check and production build
+npm run sprites        # rebuild public/assets from art/kenney and the drawn sprites
+```
+
+Playwright uses Microsoft Edge on Windows (`PROP_HUNT_BROWSER_CHANNEL` overrides the channel).
+
+## Project layout
+
+- `src/sim/` — rules and host authority (no rendering or networking)
+- `src/maps/` — the three maps and the prop catalog
+- `src/game/` — Phaser scenes, client prediction, HUD, input and sound
+- `src/net/` — WebRTC links, the Game Hub bridge, and the local test transport
+- `scripts/` — sprite builder, map checker, security policy
+- `DECISIONS.md` — choices made where the build plan left room
+
+## Credits and license
+
+Code is MIT licensed (see `LICENSE`). Art is from Kenney's CC0 packs plus sprites drawn for this game; see `THIRD_PARTY.md`.

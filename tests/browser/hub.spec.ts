@@ -4,7 +4,8 @@ import { expect, test, type BrowserContext, type Frame, type Page } from '@playw
 
 // The game inside a stand-in Game Hub page (tests/browser/fake-hub.html) served at an
 // allowed local hub origin. Covers the real WebRTC path and the relay fallback.
-const hubOrigin = 'http://127.0.0.1:4175';
+// Both local hub origins on the game's allow-list; the test takes whichever port is free.
+let hubOrigin = 'http://127.0.0.1:4175';
 const fakeHub = readFileSync(new URL('./fake-hub.html', import.meta.url), 'utf8');
 const ids = ['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222', '33333333-3333-4333-8333-333333333333'];
 const names = ['Ana', 'Ben', 'Cy'];
@@ -14,7 +15,14 @@ const names = ['Ana', 'Ben', 'Cy'];
 let server: Server;
 test.beforeAll(async () => {
   server = createServer((_req, res) => { res.writeHead(200, { 'content-type': 'text/html' }); res.end(fakeHub); });
-  await new Promise<void>(resolve => server.listen(4175, '127.0.0.1', resolve));
+  for (const port of [4175, 5173]) {
+    const ok = await new Promise<boolean>(resolve => {
+      server.once('error', () => resolve(false));
+      server.listen(port, '127.0.0.1', () => resolve(true));
+    });
+    if (ok) { hubOrigin = 'http://127.0.0.1:' + port; return; }
+  }
+  throw new Error('Ports 4175 and 5173 are both in use.');
 });
 test.afterAll(() => new Promise<void>(resolve => server.close(() => resolve())));
 
