@@ -42,7 +42,7 @@ test('three tabs play a full Rotate match: found, survive, and health rounds', a
     for (const seat of [2, 3]) {
       const h = st.players.find(p => p.seat === seat);
       seeker.x = h.x - 60; seeker.y = h.y;
-      st.lastShotAt = -1e9;
+      st.lastShotAt = {};
       s.sendAction({ t: 'shoot', aim: 0, id: seat });
       if (h.found) n++;
     }
@@ -105,6 +105,53 @@ test('three tabs play a full Rotate match: found, survive, and health rounds', a
   const scores = await host<number[]>(a, `window.propHunt.host.state.players.map(p => p.score)`);
   // Ana: 2 finds + 2 bonus, then survived rounds 2 and 3 (+2, +2). Ben and Cy survive two rounds each.
   expect(scores).toEqual([8, 2, 2]);
+  await context.close();
+});
+
+test('Infection: a found hider becomes a seeker with 20 bullets; the last hider wins', async ({ browser }) => {
+  const context = await browser.newContext();
+  const room = 'pw-inf' + Date.now();
+  const [a, b, c, d] = [await context.newPage(), await context.newPage(), await context.newPage(), await context.newPage()];
+  await open(a, `host=1&room=${room}&name=Ana`);
+  await open(b, `room=${room}&name=Ben`);
+  await open(c, `room=${room}&name=Cy`);
+  await open(d, `room=${room}&name=Dee`);
+  await expect(a.locator('.roster li')).toHaveCount(4);
+  await a.selectOption('#setup-mode', 'infection');
+  await expect(a.locator('.panel.setup')).toContainText('last hider standing wins');
+  await a.selectOption('#setup-length', 'short');
+  await a.click('#setup-start');
+  for (const page of [a, b, c, d]) await waitPhase(page, 'hiding');
+  await host(a, skipTimer);
+  await waitPhase(b, 'seeking');
+  await expect(a.locator('.hud-ammo')).toHaveText('Bullets 20 / 20');
+  await expect(a.locator('.hud-health')).toBeHidden();
+
+  // Ana finds Ben: Ben turns into a seeker on the spot.
+  await host(a, `(() => {
+    const s = window.propHunt; const st = s.host.state;
+    const ana = st.players.find(p => p.seat === 1), ben = st.players.find(p => p.seat === 2);
+    ana.x = ben.x - 60; ana.y = ben.y;
+    s.sendAction({ t: 'shoot', aim: 0, id: 1 });
+  })()`);
+  expect(await host(a, `window.propHunt.host.state.players.find(p => p.seat === 2).role`)).toBe('seeker');
+  await expect(b.locator('.toast')).toContainText('Now you are a seeker');
+  await expect(b.locator('.hud-ammo')).toHaveText('Bullets 20 / 20');
+  await expect(b.locator('.hud-hint')).toContainText('join the seekers in a moment');
+  await expect(a.locator('.hud-ammo')).toHaveText('Bullets 19 / 20');
+  await expect(b.locator('.hud-hint')).toContainText('bullets left', { timeout: 6000 });
+
+  // Ben (a guest) finds Cy, leaving Dee as the last hider.
+  await host(a, `(() => {
+    const st = window.propHunt.host.state;
+    const ben = st.players.find(p => p.seat === 2), cy = st.players.find(p => p.seat === 3);
+    ben.x = cy.x - 60; ben.y = cy.y;
+  })()`);
+  await b.evaluate(() => (window as any).propHunt.sendAction({ t: 'shoot', aim: 0, id: 7 }));
+  await waitPhase(d, 'roundEnd');
+  expect(await host(a, `window.propHunt.host.state.round.result`)).toBe('lastHider');
+  await expect(c.locator('.banner')).toContainText('Dee is the last hider standing and wins!');
+  expect(await host(a, `window.propHunt.host.state.players.find(p => p.seat === 4).score`)).toBe(3);
   await context.close();
 });
 

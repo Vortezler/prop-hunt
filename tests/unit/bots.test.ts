@@ -4,16 +4,16 @@ import { BotDriver, outOfPlace, seededRng } from '../../src/bots/bots';
 import { centerOf, navFor, pathTo, reach } from '../../src/bots/nav';
 import { HostSim } from '../../src/sim/host';
 import { TICK_HZ, TILE } from '../../src/shared/constants';
-import type { MapId, RosterEntry } from '../../src/shared/types';
+import type { MapId, RosterEntry, GameMode } from '../../src/shared/types';
 
 const link = { sendReliable() {}, sendState() {}, broadcastRelay() {}, isRelayed: () => false };
 
 /** Seats 1..bots are bots (seat 1 seeks first); the last seat is a "human" the test drives. */
-function match(map: MapId, bots: number, seed = 7) {
+function match(map: MapId, bots: number, seed = 7, mode: GameMode = 'classic') {
   const roster: RosterEntry[] = [];
   for (let s = 1; s <= bots + 1; s++) roster.push({ seat: s, name: 'P' + s, connected: true });
   const human = bots + 1;
-  const host = new HostSim({ map, length: 'normal' }, roster, human, getMap, link, seed);
+  const host = new HostSim({ map, length: 'normal', mode }, roster, human, getMap, link, seed);
   const driver = new BotDriver(host, roster.slice(0, bots).map(r => r.seat), seededRng(seed));
   host.start();
   let seq = 0;
@@ -189,5 +189,31 @@ describe('seeker bot', () => {
     const [sx, sy] = centerOf(map.def.hiderSpawns[0] as [number, number]);
     const nearType = map.props.find(p => p.type.disguisable && Math.abs(p.x - sx) <= 3 * TILE && Math.abs(p.y - sy) <= 3 * TILE);
     if (nearType) expect(outOfPlace(map, nav, { ...base, x: sx, y: sy, disguise: nearType.type.id })).toBe(true); // left on a spawn point
+  });
+});
+
+describe('infection bots', () => {
+  it('infected bots hunt too, and every round ends by an Infection rule', () => {
+    const results: string[] = [];
+    let infectedFinds = 0;
+    for (const id of ['house', 'school', 'warehouse'] as MapId[]) {
+      for (const seed of [3, 8]) {
+        const m = match(id, 5, seed, 'infection'); // seat 1 bot seeks first; seat 6 is an idle human
+        const first = m.host.state.round!.seekerSeat;
+        const events: { kind: string; by?: number }[] = [];
+        for (let i = 0; i < (30 + 185) * TICK_HZ && m.host.state.phase !== 'roundEnd'; i++) {
+          m.driver.tick(); m.host.update();
+          const ev = m.host.drainEvents();
+          events.push(...ev);
+          m.driver.hear(ev);
+        }
+        expect(m.host.state.phase).toBe('roundEnd');
+        results.push(m.host.state.round!.result!);
+        infectedFinds += events.filter(e => e.kind === 'found' && e.by !== first).length;
+        for (const p of m.host.state.players) if (p.role === 'seeker') expect(m.host.state.ammoLeft[p.seat]).toBeGreaterThanOrEqual(0);
+      }
+    }
+    for (const r of results) expect(['lastHider', 'timer', 'noAmmo', 'allFound']).toContain(r);
+    expect(infectedFinds).toBeGreaterThan(0);
   });
 });

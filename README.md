@@ -6,12 +6,21 @@ A 2D top-down Prop Hunt for 2–6 players, played from a [Game Hub](https://kumo
 
 ## How a match works
 
-- Everyone takes one turn as the seeker, in seat order. The host picks a map (or Rotate) and a round length on the setup screen.
+- Everyone takes one turn as the seeker, in seat order. The host picks a mode (Classic or Infection), a map (or Rotate) and a round length on the setup screen.
 - **Hiding** (20/30/45 s): the seeker cannot move and sees the whole map zoomed out, with only the real objects (no players), to learn what belongs where. Hiders walk up to an object and copy it. They can keep changing disguise until hiding ends.
 - **Seeking** (2/3/5 min): hiders can still move and change disguise, but after each change they must wait 5 seconds before the next (changes while hiding are free). Every 60 seconds each hider whistles, a few seconds apart, and the sound comes from where they are.
 - The seeker starts with 100 health and a 17-round magazine. Hitting a real object costs 5 health; hitting a wall is free. A hit on a hider finds them, and found hiders spectate.
 - The round ends when every hider is found, the timer runs out, or the seeker's health reaches 0. If any hiders are left, everyone's view zooms out to the whole map and the remaining hiders are outlined in red, with their name and the object they were.
 - Points: 1 per hider found and 2 more for finding everyone; 2 to each hider still hidden when time runs out or the seeker's health reaches 0. Highest total after the last round wins.
+
+### Infection mode
+
+Pick **Infection** as the mode on the setup screen. Everything above applies, except:
+
+- A hider who is found becomes a seeker on the spot. After a 3-second pause they can move and shoot, and they hunt the remaining hiders too.
+- Every seeker, the first one included, gets 20 bullets for the whole round. There is no reloading and no health: a shot at a real object just wastes a bullet. A seeker who is out of bullets can still walk around but cannot shoot.
+- The round ends when one hider is left (that hider wins), when every seeker is out of bullets, or when time runs out. With only one hider in the round, finding them ends it.
+- Points: 1 per hider found (to whoever found them), 3 to the last hider standing, 2 to each hider still hidden when time or bullets run out.
 
 ## Controls
 

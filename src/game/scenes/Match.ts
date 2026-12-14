@@ -175,7 +175,11 @@ export class Match extends Phaser.Scene {
         : cooldown > 0 ? `Switch again in ${Math.ceil(cooldown / 1000)} s (now: ${current})`
         : `Press E to copy: ${this.target.type.name} (now: ${current})`;
     }
-    else if (client.phase === 'seeking' && client.isSeeker()) hint = 'Click to shoot · R to reload · Hitting a real object costs 5 health';
+    else if (client.phase === 'seeking' && client.isSeeker()) {
+      if (!client.infection) hint = 'Click to shoot · R to reload · Hitting a real object costs 5 health';
+      else if (me?.tu) hint = 'You were found! You join the seekers in a moment…';
+      else hint = (me?.am ?? 0) > 0 ? `Click to shoot · ${me!.am} bullets left, no reloads` : 'Out of bullets: you can still walk around, but cannot shoot.';
+    }
     if (mode === 'reveal') hint = 'Outlined in red: where the remaining hiders were hiding.';
     // During the reveal the scoreboard sits beside the map when there is room; otherwise it waits for Tab.
     const side = mode === 'reveal' && this.scale.width > SIDE_MIN_WIDTH;
@@ -326,7 +330,8 @@ export class Match extends Phaser.Scene {
         case 'found': {
           const p = client.players.get(ev.seat);
           const name = client.names[ev.seat] ?? 'A hider';
-          this.session.overlay.showToast(ev.seat === client.seat ? 'You were found!' : `${name} was found!`);
+          if (client.infection) this.session.overlay.showToast(ev.seat === client.seat ? 'You were found! Now you are a seeker.' : `${name} was found and joins the seekers!`);
+          else this.session.overlay.showToast(ev.seat === client.seat ? 'You were found!' : `${name} was found!`);
           if (p) {
             playFound(listener, p.x, p.y);
             const text = this.add.text(p.x, p.y - 20, 'Found!', { fontFamily: 'system-ui', fontSize: '16px', color: '#6dff8a' })
@@ -343,7 +348,9 @@ export class Match extends Phaser.Scene {
           if (ev.seat === client.seat) playReload();
           break;
         case 'phase':
-          if (ev.phase === 'seeking') this.session.overlay.showToast(client.isSeeker() ? 'Go find them!' : 'Seeker released! Switching disguise now has a 5 s cooldown.');
+          if (ev.phase === 'seeking') this.session.overlay.showToast(client.isSeeker()
+            ? client.infection ? 'Go find them! 20 bullets, no reloads.' : 'Go find them!'
+            : client.infection ? 'Seeker released! Anyone found joins the seekers.' : 'Seeker released! Switching disguise now has a 5 s cooldown.');
           if (ev.phase === 'hiding') { this.camX = 0; this.camY = 0; }
           break;
       }

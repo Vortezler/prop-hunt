@@ -13,7 +13,7 @@ const def: MapDef = {
 };
 const map = compileMap(def);
 
-function setup(relayed = new Set<number>()) {
+function setup(relayed = new Set<number>(), mode: 'classic' | 'infection' = 'classic') {
   const sent: { seat: number; kind: string; msg: HostMessage }[] = [];
   const link: HostLink = {
     sendReliable: (seat, msg) => sent.push({ seat, kind: 'reliable', msg }),
@@ -21,7 +21,7 @@ function setup(relayed = new Set<number>()) {
     broadcastRelay: msg => sent.push({ seat: 0, kind: 'relay', msg }),
     isRelayed: seat => relayed.has(seat),
   };
-  const host = new HostSim({ map: 'house', length: 'short' }, [
+  const host = new HostSim({ map: 'house', length: 'short', mode }, [
     { seat: 1, name: 'Host', connected: true },
     { seat: 2, name: 'Guest', connected: true },
     { seat: 3, name: 'Third', connected: true },
@@ -113,5 +113,18 @@ describe('HostSim', () => {
     expect(own.cd).toBeGreaterThan(4900);
     expect(host.snapshotFor(other.seat).players.find(p => p.s === hider.seat)!.cd).toBeUndefined();
     expect(host.snapshotFor(st.round!.seekerSeat).players.find(p => p.s === hider.seat)!.cd).toBeUndefined();
+  });
+
+  it('marks Infection snapshots and sends each seeker\'s bullets', () => {
+    const { host } = setup(new Set(), 'infection');
+    const st = host.state;
+    st.round!.endsAt = st.now;
+    host.update();
+    const seeker = st.round!.seekerSeat;
+    const snap = host.snapshotFor(2);
+    expect(snap.round.inf).toBe(1);
+    expect(snap.players.find(p => p.s === seeker)!.am).toBe(20);
+    expect(snap.players.find(p => p.s !== seeker)!.am).toBeUndefined();
+    expect(setup().host.snapshotFor(2).round.inf).toBeUndefined();
   });
 });

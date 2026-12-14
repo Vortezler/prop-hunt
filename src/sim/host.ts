@@ -6,7 +6,7 @@ import type {
   GameEvent, HostMessage, InputState, MapId, RosterEntry, Settings, SnapPlayer, SnapRound, WireEvent,
 } from '../shared/types';
 import {
-  createMatch, disguise, player, reload, setConnected, setInput, shoot, startMatch, step,
+  createMatch, disguise, player, reload, setConnected, setInput, shoot, startMatch, step, turning,
   type MapResolver, type MatchState,
 } from './world';
 
@@ -196,6 +196,7 @@ export class HostSim {
       hp: r?.seekerHealth ?? 0, ammo: r?.ammo ?? 0,
       rl: r && r.reloadingUntil > 0 ? Math.max(0, Math.ceil(r.reloadingUntil - s.now)) : 0,
       res: r?.result ?? null, seeker: r?.seekerSeat ?? 0, total: s.order.length,
+      ...(this.settings.mode === 'infection' ? { inf: 1 as const } : {}),
     };
   }
 
@@ -214,6 +215,10 @@ export class HostSim {
       if (hidden) sp.h = 1;
       const cd = seeking ? Math.ceil((this.state.disguiseReadyAt[p.seat] ?? 0) - this.state.now) : 0;
       if (cd > 0 && cooldownFor(p.seat)) sp.cd = cd;
+      if (this.settings.mode === 'infection' && p.role === 'seeker') {
+        sp.am = this.state.ammoLeft[p.seat] ?? 0;
+        if (turning(this.state, p.seat)) sp.tu = 1;
+      }
       return sp;
     });
   }

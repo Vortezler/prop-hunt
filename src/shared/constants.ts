@@ -42,6 +42,11 @@ export const SCORE_FIND = 1;
 export const SCORE_FIND_ALL = 2;
 export const SCORE_SURVIVE = 2;
 
+// Infection mode
+export const INFECTION_AMMO = 20; // bullets per seeker for the whole round, no reloads
+export const INFECTION_TURN_SECONDS = 3; // a newly infected seeker cannot move or shoot for this long
+export const SCORE_LAST_HIDER = 3;
+
 // Networking
 export const WEBRTC_TIMEOUT_MS = 18000;
 export const MAX_PACKET_CHARS = 16000;

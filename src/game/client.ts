@@ -1,6 +1,6 @@
 // Client-side view of a match: own-movement prediction with reconciliation,
 // interpolation of everyone else, and event de-duplication. No Phaser here.
-import { FIRE_DELAY, INTERP_DELAY_MS, MAG_SIZE, RELAY_INTERP_DELAY_MS, TICK_HZ } from '../shared/constants';
+import { FIRE_DELAY, INFECTION_AMMO, INTERP_DELAY_MS, MAG_SIZE, RELAY_INTERP_DELAY_MS, TICK_HZ } from '../shared/constants';
 import type {
   HostMessage, InputState, MapId, Phase, Settings, SnapPlayer, SnapRound, WireEvent,
 } from '../shared/types';
@@ -64,11 +64,13 @@ export class GameClient {
   }
 
   me(): SnapPlayer | undefined { return this.players.get(this.seat); }
-  isSeeker() { return this.round?.seeker === this.seat; }
+  /** Seeker right now: in Infection, found hiders become seekers mid-round. */
+  isSeeker() { const me = this.me(); return me ? me.r === 1 : this.round?.seeker === this.seat; }
+  get infection() { return !!this.round?.inf; }
 
   canMove(): boolean {
     const me = this.me();
-    if (!me || !me.c || me.f) return false;
+    if (!me || !me.c || me.f || me.tu) return false;
     if (this.phase === 'hiding') return me.r === 0;
     return this.phase === 'seeking';
   }
@@ -202,14 +204,17 @@ export class GameClient {
 
   canShoot(now: number) {
     const r = this.round;
-    return !!r && this.phase === 'seeking' && this.isSeeker() && r.ammo > 0 && r.rl <= 0
-      && now - this.lastShotAt >= FIRE_DELAY * 1000;
+    const me = this.me();
+    if (!r || this.phase !== 'seeking' || !this.isSeeker() || now - this.lastShotAt < FIRE_DELAY * 1000) return false;
+    return r.inf ? !!me && !me.tu && (me.am ?? 0) > 0 : r.ammo > 0 && r.rl <= 0;
   }
 
   /** Locally count a shot so the HUD reacts before the next snapshot. */
   noteShot(now: number) {
     this.lastShotAt = now;
-    if (this.round) {
+    const me = this.me();
+    if (this.round?.inf) { if (me && me.am) me.am--; }
+    else if (this.round) {
       this.round.ammo = Math.max(0, this.round.ammo - 1);
       if (this.round.ammo === 0) this.round.rl = 1500;
     }
@@ -218,6 +223,7 @@ export class GameClient {
   ammoText() {
     const r = this.round;
     if (!r) return '';
+    if (r.inf) { const left = this.me()?.am ?? 0; return left > 0 ? `Bullets ${left} / ${INFECTION_AMMO}` : 'Out of bullets'; }
     return r.rl > 0 ? 'Reloading…' : `${r.ammo} / ${MAG_SIZE}`;
   }
 

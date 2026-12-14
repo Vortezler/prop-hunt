@@ -377,3 +377,96 @@ describe('castShot', () => {
     expect(result.t).toBeCloseTo(c(1) - TILE, 3);
   });
 });
+
+describe('infection mode', () => {
+  const infection: Settings = { map: 'house', length: 'normal', mode: 'infection' };
+  const aimAt = (state: MatchState, from: number, to: number) => {
+    const a = player(state, from)!, b = player(state, to)!;
+    return Math.atan2(b.y - a.y, b.x - a.x);
+  };
+  function armed(n = 4) {
+    const state = match(n, infection);
+    toSeeking(state);
+    place(state, 1, 5, 2);
+    place(state, 2, 1, 8);
+    if (n > 2) place(state, 3, 8, 1);
+    if (n > 3) place(state, 4, 12, 8);
+    return state;
+  }
+
+  it('turns a found hider into a seeker where they stand, after a short pause', () => {
+    const state = armed();
+    const hider = player(state, 2)!;
+    const [x, y] = [hider.x, hider.y];
+    const events = shoot(state, 1, aimAt(state, 1, 2));
+    expect(events.find(e => e.kind === 'found')).toMatchObject({ seat: 2, by: 1 });
+    expect(hider).toMatchObject({ role: 'seeker', found: false, disguise: null, x, y });
+    expect(state.ammoLeft[2]).toBe(20);
+    expect(state.phase).toBe('seeking');
+    // Frozen and unable to shoot for 3 s.
+    setInput(state, 2, { up: true, down: false, left: false, right: false, aim: 0 });
+    run(state, 0.5);
+    expect(hider.y).toBe(y);
+    expect(shoot(state, 2, aimAt(state, 2, 3))).toEqual([]);
+    run(state, 2.6);
+    expect(hider.y).toBeLessThan(y);
+    setInput(state, 2, { up: false, down: false, left: false, right: false, aim: 0 });
+    place(state, 2, 1, 8);
+    expect(shoot(state, 2, aimAt(state, 2, 3)).length).toBeGreaterThan(0);
+  });
+
+  it('gives each seeker 20 bullets with no reloads and no health cost', () => {
+    const state = armed();
+    let fired = 0;
+    for (let i = 0; i < 25; i++) {
+      if (shoot(state, 1, 0).length) fired++; // right, into the box: a real object
+      run(state, 0.3);
+    }
+    expect(fired).toBe(20);
+    expect(state.round!.seekerHealth).toBe(100);
+    expect(reload(state, 1)).toEqual([]);
+  });
+
+  it('ends the round when every seeker is out of bullets, and survivors score', () => {
+    const state = armed(3);
+    for (let i = 0; i < 20; i++) { shoot(state, 1, 0); run(state, 0.3); }
+    expect(state.phase).toBe('roundEnd');
+    expect(state.round!.result).toBe('noAmmo');
+    expect(player(state, 2)!.score).toBe(2);
+    expect(player(state, 3)!.score).toBe(2);
+  });
+
+  it('the last hider standing wins the round', () => {
+    const state = armed(4);
+    shoot(state, 1, aimAt(state, 1, 2));
+    run(state, 0.3);
+    const events = shoot(state, 1, aimAt(state, 1, 3));
+    expect(events.at(-1)).toMatchObject({ kind: 'phase', phase: 'roundEnd', result: 'lastHider' });
+    expect(player(state, 4)!.role).toBe('hider');
+    expect(player(state, 4)!.score).toBe(3);
+    expect(player(state, 1)!.score).toBe(2);
+  });
+
+  it('with a single hider, finding them is a seeker win', () => {
+    const state = armed(2);
+    const events = shoot(state, 1, aimAt(state, 1, 2));
+    expect(state.round!.result).toBe('allFound');
+    expect(events.at(-1)).toMatchObject({ kind: 'phase', result: 'allFound' });
+  });
+
+  it('keeps playing when the first seeker leaves but an infected seeker remains', () => {
+    const state = armed(4);
+    shoot(state, 1, aimAt(state, 1, 2));
+    setConnected(state, 1, false);
+    expect(state.phase).toBe('seeking');
+    setConnected(state, 2, false);
+    expect(state.round!.result).toBe('seekerLeft');
+  });
+
+  it('infected players stop whistling', () => {
+    const state = armed(4);
+    shoot(state, 1, aimAt(state, 1, 2));
+    const whistles = run(state, 64).filter(e => e.kind === 'whistle').map(e => (e as { seat: number }).seat);
+    expect(whistles).toEqual([3, 4]);
+  });
+});

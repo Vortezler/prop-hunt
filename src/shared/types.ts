@@ -3,9 +3,11 @@ export type MapChoice = MapId | 'rotate';
 export type RoundLength = 'short' | 'normal' | 'long';
 export type Phase = 'lobby' | 'hiding' | 'seeking' | 'roundEnd' | 'matchEnd';
 export type Role = 'seeker' | 'hider';
-export type RoundResult = 'allFound' | 'timer' | 'health' | 'seekerLeft' | 'hidersLeft' | null;
+export type GameMode = 'classic' | 'infection';
+export type RoundResult = 'allFound' | 'timer' | 'health' | 'seekerLeft' | 'hidersLeft' | 'lastHider' | 'noAmmo' | null;
 
-export interface Settings { map: MapChoice; length: RoundLength }
+/** mode is optional so older settings objects (and the hub) still mean Classic. */
+export interface Settings { map: MapChoice; length: RoundLength; mode?: GameMode }
 
 export interface RosterEntry { seat: number; name: string; connected: boolean }
 
@@ -20,6 +22,8 @@ export interface Round {
   endsAt: number; seekStartedAt: number;
   seekerSeat: number; seekerHealth: number; ammo: number; reloadingUntil: number;
   result: RoundResult;
+  /** Infection: hiders when seeking started (the "last hider" rule needs at least 2). */
+  startHiders: number;
 }
 
 export interface InputState { up: boolean; down: boolean; left: boolean; right: boolean; aim: number }
@@ -45,10 +49,13 @@ export interface SnapPlayer {
   x: number; y: number; a: number; d: string | null; f: 0 | 1; c: 0 | 1; sc: number;
   h?: 1; // position hidden from this recipient
   cd?: number; // ms until this hider may change disguise again (seeking only)
+  am?: number; // Infection: bullets this seeker has left
+  tu?: 1; // Infection: just infected, cannot move or shoot yet
 }
 export interface SnapRound {
   i: number; m: MapId; p: Phase; left: number; hp: number; ammo: number; rl: number; res: RoundResult;
   seeker: number; total: number;
+  inf?: 1; // Infection mode
 }
 
 // host -> guest

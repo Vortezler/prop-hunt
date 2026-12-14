@@ -1,6 +1,7 @@
 // Pure game rules. No Phaser, no network. Times are host milliseconds.
 import {
   BODY_SIZE, DISGUISE_COOLDOWN, DISGUISE_RANGE, FIRE_DELAY, FIRE_TOLERANCE, HIDER_SPEED, MAG_SIZE, MISS_COST,
+  INFECTION_AMMO, INFECTION_TURN_SECONDS, SCORE_LAST_HIDER,
   RELOAD_SECONDS, ROUND_END_SECONDS, ROUND_LENGTHS, SCORE_FIND, SCORE_FIND_ALL, SCORE_SURVIVE,
   SEEKER_HEALTH, SEEKER_SPEED, SHOT_RANGE, TILE, WHISTLE_INTERVAL, WHISTLE_STAGGER, MIN_PLAYERS,
 } from '../shared/constants';
@@ -182,7 +183,12 @@ export interface MatchState {
   mapOrder: MapId[];
   turn: number;
   round: Round | null;
-  lastShotAt: number;
+  /** When each seeker last fired (ms). */
+  lastShotAt: Record<number, number>;
+  /** Infection: bullets left per seeker this round. */
+  ammoLeft: Record<number, number>;
+  /** Infection: when a newly infected seeker may act (ms). */
+  turningUntil: Record<number, number>;
   inputs: Record<number, InputState>;
   whistles: { at: number; seat: number }[];
   /** While seeking: when each hider may change disguise again (ms). */
@@ -209,7 +215,7 @@ export function createMatch(settings: Settings, roster: RosterEntry[], maps: Map
   }));
   return {
     now: 0, settings, phase: 'lobby', players, order: [], mapOrder: [], turn: 0, round: null,
-    lastShotAt: -Infinity, inputs: {}, whistles: [], disguiseReadyAt: {}, rng: seed | 0, maps,
+    lastShotAt: {}, ammoLeft: {}, turningUntil: {}, inputs: {}, whistles: [], disguiseReadyAt: {}, rng: seed | 0, maps,
   };
 }
 
@@ -218,6 +224,9 @@ export const connectedCount = (state: MatchState) => state.players.filter(p => p
 export const aliveHiders = (state: MatchState) =>
   state.players.filter(p => p.role === 'hider' && p.connected && !p.found);
 export const currentMap = (state: MatchState) => state.round ? state.maps(state.round.map) : null;
+export const isInfection = (state: MatchState) => state.settings.mode === 'infection';
+export const activeSeekers = (state: MatchState) => state.players.filter(p => p.role === 'seeker' && p.connected);
+export const turning = (state: MatchState, seat: number) => state.now < (state.turningUntil[seat] ?? 0);
 
 export function startMatch(state: MatchState): GameEvent[] {
   if (state.phase !== 'lobby') return [];
@@ -251,9 +260,12 @@ function startRound(state: MatchState): GameEvent[] {
   state.round = {
     index: state.turn, map: mapId, phase: 'hiding', endsAt: state.now + lengths.hide * 1000,
     seekStartedAt: 0, seekerSeat, seekerHealth: SEEKER_HEALTH, ammo: MAG_SIZE, reloadingUntil: 0, result: null,
+    startHiders: 0,
   };
   state.phase = 'hiding';
-  state.lastShotAt = -Infinity;
+  state.lastShotAt = {};
+  state.ammoLeft = isInfection(state) ? { [seekerSeat]: INFECTION_AMMO } : {};
+  state.turningUntil = {};
   state.whistles = [];
   state.disguiseReadyAt = {};
   return [{ kind: 'phase', phase: 'hiding', round: state.turn, result: null }];
@@ -269,6 +281,7 @@ function beginSeeking(state: MatchState): GameEvent[] {
     }
   }
   round.phase = 'seeking';
+  round.startHiders = aliveHiders(state).length;
   round.seekStartedAt = state.now;
   round.endsAt = state.now + lengths.seek * 1000;
   state.phase = 'seeking';
@@ -299,8 +312,10 @@ function endRound(state: MatchState, result: Exclude<RoundResult, null>): GameEv
   round.reloadingUntil = 0;
   state.phase = 'roundEnd';
   state.whistles = [];
-  if (result === 'timer' || result === 'health') {
+  if (result === 'timer' || result === 'health' || result === 'noAmmo') {
     for (const p of aliveHiders(state)) p.score += SCORE_SURVIVE;
+  } else if (result === 'lastHider') {
+    for (const p of aliveHiders(state)) p.score += SCORE_LAST_HIDER;
   } else if (result === 'allFound') {
     const seeker = player(state, round.seekerSeat);
     if (seeker) seeker.score += SCORE_FIND_ALL;
@@ -323,7 +338,7 @@ export function setInput(state: MatchState, seat: number, input: InputState) {
 }
 
 export function canMove(state: MatchState, p: Player) {
-  if (!p.connected || p.found) return false;
+  if (!p.connected || p.found || turning(state, p.seat)) return false;
   if (state.phase === 'hiding') return p.role === 'hider';
   return state.phase === 'seeking';
 }
@@ -366,11 +381,15 @@ export function disguise(state: MatchState, seat: number, propIndex: number): bo
 export function shoot(state: MatchState, seat: number, aim: number): GameEvent[] {
   const round = state.round;
   const seeker = player(state, seat);
-  if (!round || !seeker || state.phase !== 'seeking' || round.seekerSeat !== seat || !seeker.connected) return [];
-  if (!Number.isFinite(aim) || round.reloadingUntil > 0 || round.ammo <= 0) return [];
-  if (state.now - state.lastShotAt < (FIRE_DELAY - FIRE_TOLERANCE) * 1000) return [];
-  state.lastShotAt = state.now;
-  round.ammo--;
+  const infection = isInfection(state);
+  if (!round || !seeker || state.phase !== 'seeking' || !seeker.connected) return [];
+  if (infection ? seeker.role !== 'seeker' || turning(state, seat) : round.seekerSeat !== seat) return [];
+  if (!Number.isFinite(aim)) return [];
+  if (infection ? (state.ammoLeft[seat] ?? 0) <= 0 : round.reloadingUntil > 0 || round.ammo <= 0) return [];
+  if (state.now - (state.lastShotAt[seat] ?? -Infinity) < (FIRE_DELAY - FIRE_TOLERANCE) * 1000) return [];
+  state.lastShotAt[seat] = state.now;
+  if (infection) state.ammoLeft[seat]--;
+  else round.ammo--;
   seeker.aim = aim;
   const map = state.maps(round.map);
   const result = castShot(map, state.players, seat, seeker.x, seeker.y, aim);
@@ -380,24 +399,51 @@ export function shoot(state: MatchState, seat: number, aim: number): GameEvent[]
   }];
   if (result.hit === 'hider') {
     const target = player(state, result.seat!)!;
-    target.found = true;
     seeker.score += SCORE_FIND;
     events.push({ kind: 'found', seat: target.seat, by: seat });
-    if (aliveHiders(state).length === 0) return [...events, ...endRound(state, 'allFound')];
-  } else if (result.hit === 'prop') {
+    if (infection) infect(state, target);
+    else target.found = true;
+    const end = infectionEnd(state) ?? (aliveHiders(state).length === 0 ? 'allFound' : null);
+    if (end) return [...events, ...endRound(state, end)];
+  } else if (result.hit === 'prop' && !infection) {
     round.seekerHealth = Math.max(0, round.seekerHealth - MISS_COST);
     if (round.seekerHealth <= 0) return [...events, ...endRound(state, 'health')];
   }
-  if (round.ammo === 0) {
+  if (infection) {
+    const end = infectionEnd(state);
+    if (end) events.push(...endRound(state, end));
+  } else if (round.ammo === 0) {
     round.reloadingUntil = state.now + RELOAD_SECONDS * 1000;
     events.push({ kind: 'reload', seat });
   }
   return events;
 }
 
+/** Infection: a found hider becomes a seeker where they stand, with a full clip and a short pause. */
+function infect(state: MatchState, p: Player) {
+  p.role = 'seeker';
+  p.disguise = null;
+  state.ammoLeft[p.seat] = INFECTION_AMMO;
+  state.turningUntil[p.seat] = state.now + INFECTION_TURN_SECONDS * 1000;
+  state.inputs[p.seat] = idle();
+}
+
+/** Infection end conditions while seeking, or null to play on. */
+function infectionEnd(state: MatchState): Exclude<RoundResult, null> | null {
+  if (!isInfection(state) || state.phase !== 'seeking') return null;
+  const left = aliveHiders(state).length;
+  if (left === 0) return 'allFound';
+  // The last hider standing wins (when there were at least two to begin with).
+  if (left === 1 && state.round!.startHiders >= 2) return 'lastHider';
+  const seekers = activeSeekers(state);
+  if (!seekers.length) return 'seekerLeft';
+  if (seekers.every(p => (state.ammoLeft[p.seat] ?? 0) <= 0)) return 'noAmmo';
+  return null;
+}
+
 export function reload(state: MatchState, seat: number): GameEvent[] {
   const round = state.round;
-  if (!round || state.phase !== 'seeking' || round.seekerSeat !== seat) return [];
+  if (!round || state.phase !== 'seeking' || round.seekerSeat !== seat || isInfection(state)) return [];
   if (round.reloadingUntil > 0 || round.ammo >= MAG_SIZE) return [];
   round.reloadingUntil = state.now + RELOAD_SECONDS * 1000;
   return [{ kind: 'reload', seat }];
@@ -411,6 +457,10 @@ export function setConnected(state: MatchState, seat: number, connected: boolean
   if (state.phase === 'lobby' || state.phase === 'matchEnd') return [];
   if (connectedCount(state) < MIN_PLAYERS) return endMatch(state);
   if (state.phase !== 'hiding' && state.phase !== 'seeking') return [];
+  if (isInfection(state) && state.phase === 'seeking') {
+    const end = infectionEnd(state);
+    return end ? endRound(state, end) : [];
+  }
   if (!connected && seat === state.round!.seekerSeat) return endRound(state, 'seekerLeft');
   if (aliveHiders(state).length === 0) return endRound(state, 'hidersLeft');
   return [];
@@ -442,7 +492,7 @@ export function step(state: MatchState, dt: number): GameEvent[] {
     while (state.whistles.length && state.whistles[0].at <= state.now) {
       const { seat } = state.whistles.shift()!;
       const p = player(state, seat);
-      if (p && p.connected && !p.found) events.push({ kind: 'whistle', seat, x: p.x, y: p.y });
+      if (p && p.connected && !p.found && p.role === 'hider') events.push({ kind: 'whistle', seat, x: p.x, y: p.y });
     }
   }
 

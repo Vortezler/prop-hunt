@@ -1,7 +1,7 @@
 // DOM overlay: setup screen, in-match HUD, scoreboard, results. Player names
 // are untrusted and only ever set with textContent.
 import { MAG_SIZE, MIN_PLAYERS, SEEKER_HEALTH } from '../shared/constants';
-import type { MapChoice, RosterEntry, RoundLength, RoundResult, Settings } from '../shared/types';
+import type { GameMode, MapChoice, RosterEntry, RoundLength, RoundResult, Settings } from '../shared/types';
 import type { GameClient } from './client';
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = ''): HTMLElementTagNameMap[K] {
@@ -18,7 +18,14 @@ const LENGTH_LABELS: Record<RoundLength, string> = {
 const RESULT_TEXT: Record<Exclude<RoundResult, null>, string> = {
   allFound: 'The seeker found everyone!', timer: 'Time is up. Hiders win!', health: 'The seeker ran out of health. Hiders win!',
   seekerLeft: 'The seeker left. Round over.', hidersLeft: 'No hiders left. Round over.',
+  lastHider: 'Last hider standing wins!', noAmmo: 'The seekers ran out of bullets. Hiders win!',
 };
+const MODE_LABELS: Record<GameMode, string> = {
+  classic: 'Classic', infection: 'Infection (found hiders join the seekers)',
+};
+const setupNote = (mode: GameMode) => mode === 'infection'
+  ? 'Everyone takes one turn as the first seeker. Found hiders become seekers; each seeker has 20 bullets. The last hider standing wins.'
+  : 'Everyone takes one turn as the seeker, in seat order.';
 
 export function formatTime(ms: number) {
   const s = Math.ceil(ms / 1000);
@@ -134,6 +141,16 @@ export class Overlay {
         length.append(option);
       }
       length.value = opts.settings.length;
+      const modeLabel = el('label', '', 'Mode');
+      const mode = el('select');
+      mode.id = 'setup-mode';
+      modeLabel.htmlFor = mode.id;
+      for (const id of ['classic', 'infection'] as GameMode[]) {
+        const option = el('option', '', MODE_LABELS[id]);
+        option.value = id;
+        mode.append(option);
+      }
+      mode.value = opts.settings.mode ?? 'classic';
       const start = el('button', 'button', 'Start match');
       start.type = 'button';
       start.id = 'setup-start';
@@ -141,12 +158,13 @@ export class Overlay {
       start.disabled = connected < MIN_PLAYERS;
       const note = el('p', 'hint', connected < MIN_PLAYERS
         ? 'Waiting for at least one more player to open the match.'
-        : 'Everyone takes one turn as the seeker, in seat order.');
+        : setupNote(mode.value as GameMode));
+      mode.onchange = () => { if (connected >= MIN_PLAYERS) note.textContent = setupNote(mode.value as GameMode); };
       const warn = opts.solo
         ? el('p', 'hint', 'Solo match: computer players take the other seats.')
         : el('p', 'hint warn', 'You are the host: keep this tab open and visible until the match ends.');
-      form.append(mapLabel, map, lenLabel, length, start);
-      start.onclick = () => opts.onStart?.({ map: map.value as MapChoice, length: length.value as RoundLength });
+      form.append(modeLabel, mode, mapLabel, map, lenLabel, length, start);
+      start.onclick = () => opts.onStart?.({ map: map.value as MapChoice, length: length.value as RoundLength, mode: mode.value as GameMode });
       panel.append(form, note, warn);
     } else {
       panel.append(el('p', 'hint', opts.message ?? 'Waiting for the host to choose a map and start.'));
@@ -167,9 +185,10 @@ export class Overlay {
     const connected = roster.filter(r => r.connected).length;
     if (start) start.disabled = connected < MIN_PLAYERS;
     const note = panel.querySelector('.settings + .hint');
+    const mode = (panel.querySelector('#setup-mode') as HTMLSelectElement | null)?.value as GameMode | undefined;
     if (note) note.textContent = connected < MIN_PLAYERS
       ? 'Waiting for at least one more player to open the match.'
-      : 'Everyone takes one turn as the seeker, in seat order.';
+      : setupNote(mode ?? 'classic');
   }
 
   private renderRoster(list: HTMLElement, roster: RosterEntry[]) {
@@ -201,9 +220,12 @@ export class Overlay {
     this.parts.relay.hidden = !client.relayed;
     this.parts.seeker.hidden = !seeker || (phase !== 'seeking' && phase !== 'hiding');
     if (seeker) {
+      // Infection has no health: real objects only waste a bullet.
+      this.parts.health.hidden = !!r.inf;
+      this.parts.healthBar.parentElement!.hidden = !!r.inf;
       setText(this.parts.health, `Health ${r.hp}`);
       this.parts.healthBar.style.width = `${(r.hp / SEEKER_HEALTH) * 100}%`;
-      setText(this.parts.ammo, r.rl > 0 ? 'Reloading…' : `Ammo ${r.ammo} / ${MAG_SIZE}`);
+      setText(this.parts.ammo, r.inf ? client.ammoText() : r.rl > 0 ? 'Reloading…' : `Ammo ${r.ammo} / ${MAG_SIZE}`);
     }
     setText(this.parts.hint, opts.hint);
     this.parts.hint.hidden = !opts.hint;
@@ -215,7 +237,9 @@ export class Overlay {
 
     if (phase === 'roundEnd' && r.res) {
       this.banner.hidden = false;
-      setText(this.banner, `${RESULT_TEXT[r.res]} Next round in ${Math.ceil(client.timeLeft(now) / 1000)} s`);
+      const winner = r.res === 'lastHider' ? [...client.players.values()].find(p => !p.r && p.c && !p.f) : undefined;
+      const result = winner ? `${client.names[winner.s] ?? 'The last hider'} is the last hider standing and wins!` : RESULT_TEXT[r.res];
+      setText(this.banner, `${result} Next round in ${Math.ceil(client.timeLeft(now) / 1000)} s`);
     } else this.banner.hidden = true;
 
     this.scoreboard.hidden = !opts.scoreboard;

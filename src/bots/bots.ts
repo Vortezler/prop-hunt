@@ -19,7 +19,7 @@ import {
 } from '../shared/constants';
 import type { GameEvent, InputState, Player } from '../shared/types';
 import type { HostSim } from '../sim/host';
-import { castShot, currentMap, lineOfSight, player, type CompiledMap, type PropInstance } from '../sim/world';
+import { castShot, currentMap, isInfection, lineOfSight, player, turning, type CompiledMap, type PropInstance } from '../sim/world';
 import { centerOf, navFor, pathTo, reach, tileOf, walkable, type Nav, type Tile } from './nav';
 
 export const BOT_NAMES = ['Pip', 'Moss', 'Juniper', 'Biscuit', 'Wren', 'Clove', 'Tuck', 'Nell'];
@@ -208,10 +208,13 @@ export class BotDriver {
       return;
     }
 
-    // Seeking: now and then move to a new spot, but never while the seeker is in sight.
-    const seeker = player(state, round.seekerSeat);
-    const seekerSeen = !!seeker && Math.abs(seeker.x - me.x) <= VIEW_X && Math.abs(seeker.y - me.y) <= VIEW_Y
-      && lineOfSight(map, me.x, me.y, seeker.x, seeker.y);
+    // Seeking: now and then move to a new spot, but never while a seeker is in sight.
+    // (Infection has several seekers; watch the closest one in view.)
+    const seeker = state.players
+      .filter(s => s.role === 'seeker' && s.connected && Math.abs(s.x - me.x) <= VIEW_X && Math.abs(s.y - me.y) <= VIEW_Y
+        && lineOfSight(map, me.x, me.y, s.x, s.y))
+      .sort((a, b) => Math.hypot(a.x - me.x, a.y - me.y) - Math.hypot(b.x - me.x, b.y - me.y))[0];
+    const seekerSeen = !!seeker;
     bot.roamAt ??= now + this.between([25000, 70000]);
     if (!bot.moving && now >= bot.roamAt) {
       bot.roamAt = now + this.between([40000, 90000]);
@@ -273,7 +276,16 @@ export class BotDriver {
     const state = this.host.state;
     const round = state.round!;
     const now = state.now;
-    if (state.phase !== 'seeking') { this.input(bot, { up: false, down: false, left: false, right: false, aim: me.aim }); return; }
+    const infection = isInfection(state);
+    const ammo = infection ? state.ammoLeft[me.seat] ?? 0 : round.ammo;
+    if (state.phase !== 'seeking' || turning(state, me.seat)) { this.input(bot, { up: false, down: false, left: false, right: false, aim: me.aim }); return; }
+    if (infection && ammo <= 0) {
+      // Out of bullets: nothing left to do but wander.
+      bot.target = undefined; bot.investigate = undefined; bot.noises = [];
+      if (!bot.walker.path.length) this.patrol(bot, me, nav);
+      this.input(bot, this.walk(bot, me, SEEKER_SPEED, dt, me.aim));
+      return;
+    }
 
     // Perception.
     for (const h of state.players) {
@@ -303,7 +315,7 @@ export class BotDriver {
     }
 
     // Reload when quiet.
-    if (round.ammo < 5 && round.reloadingUntil === 0 && !bot.target && round.ammo < MAG_SIZE) this.send(bot, { t: 'reload' });
+    if (!infection && round.ammo < 5 && round.reloadingUntil === 0 && !bot.target && round.ammo < MAG_SIZE) this.send(bot, { t: 'reload' });
 
     let aim = me.aim;
     let move: InputState | null = null;
@@ -327,7 +339,8 @@ export class BotDriver {
         }
       }
     } else if (bot.investigate) {
-      move = this.doInvestigate(bot, me, map, nav, now, round.seekerHealth);
+      // Infection has no health; low ammo makes the bot just as careful.
+      move = this.doInvestigate(bot, me, map, nav, now, infection ? (ammo <= 6 ? 10 : 100) : round.seekerHealth);
       if (move) aim = move.aim;
     }
     if (!bot.target && !bot.investigate && !bot.walker.path.length) this.patrol(bot, me, nav);
@@ -340,7 +353,9 @@ export class BotDriver {
   }
 
   private fire(bot: Bot, round: NonNullable<HostSim['state']['round']>, now: number, aim: number) {
-    if (round.reloadingUntil > 0 || round.ammo <= 0 || now - bot.lastShotAt < Math.max(SHOT_GAP_MS, FIRE_DELAY * 1000)) return false;
+    const state = this.host.state;
+    const empty = isInfection(state) ? (state.ammoLeft[bot.seat] ?? 0) <= 0 : round.reloadingUntil > 0 || round.ammo <= 0;
+    if (empty || now - bot.lastShotAt < Math.max(SHOT_GAP_MS, FIRE_DELAY * 1000)) return false;
     bot.lastShotAt = now;
     this.send(bot, { t: 'shoot', aim, id: Math.floor(now) });
     return true;
