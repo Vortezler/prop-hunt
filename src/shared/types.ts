@@ -40,6 +40,7 @@ export type GameEvent =
 export type GuestMessage =
   | { t: 'input'; seq: number; up: boolean; down: boolean; left: boolean; right: boolean; aim: number }
   | { t: 'disguise'; propIndex: number }
+  | { t: 'center'; tx: number; ty: number } // hider: snap to the centre of this tile
   | { t: 'shoot'; aim: number; id: number }
   | { t: 'reload' }
   | { t: 'hello' };

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  castShot, compileMap, createMatch, disguise, moveBody, player, reload, setConnected, setInput,
+  castShot, centerOnTile, compileMap, createMatch, disguise, snapAnchor, moveBody, player, reload, setConnected, setInput,
   shoot, startMatch, step, whistleSchedule, type MatchState,
 } from '../../src/sim/world';
 import { MAG_SIZE, ROUND_END_SECONDS, ROUND_LENGTHS, TILE } from '../../src/shared/constants';
@@ -119,14 +119,22 @@ describe('disguise', () => {
     expect(player(state, 2)!.disguise).toBe('chair');
   });
 
-  it('rejects far props, scenery, and the seeker', () => {
+  it('rejects far props and the seeker', () => {
     const state = match(2);
     place(state, 2, 1, 8);
     expect(disguise(state, 2, 0)).toBe(false);
-    place(state, 2, 10, 4);
-    expect(disguise(state, 2, 2)).toBe(false); // bed
     place(state, 1, 10, 3);
     expect(disguise(state, 1, 0)).toBe(false);
+  });
+
+  it('copies big furniture too, measured from the edge of its footprint', () => {
+    const state = match(2);
+    // The bed covers tiles 10-11, 5-6: its centre is two tiles from 12,7 but its corner is next to it.
+    place(state, 2, 12, 7);
+    expect(disguise(state, 2, 2)).toBe(true);
+    expect(player(state, 2)!.disguise).toBe('bed');
+    place(state, 2, 8, 3); // a tile clear of the footprint diagonally: too far
+    expect(disguise(state, 2, 1)).toBe(false);
   });
 
   it('switches freely while hiding', () => {
@@ -468,5 +476,46 @@ describe('infection mode', () => {
     shoot(state, 1, aimAt(state, 1, 2));
     const whistles = run(state, 64).filter(e => e.kind === 'whistle').map(e => (e as { seat: number }).seat);
     expect(whistles).toEqual([3, 4]);
+  });
+});
+
+describe('centering on the grid', () => {
+  it('snaps a hider to the exact centre of a nearby free tile', () => {
+    const state = match(2);
+    const p = player(state, 2)!;
+    p.x = c(4) + 9; p.y = c(3) - 7;
+    expect(centerOnTile(state, 2, 5, 3)).toBe(true);
+    expect([p.x, p.y]).toEqual([c(5), c(3)]);
+    expect(centerOnTile(state, 2, 5, 3)).toBe(true); // already there: harmless
+  });
+
+  it('refuses far tiles, walls, solid objects, and the seeker during hiding', () => {
+    const state = match(2);
+    place(state, 2, 4, 3);
+    expect(centerOnTile(state, 2, 7, 3)).toBe(false); // three tiles away
+    place(state, 2, 5, 4);
+    expect(centerOnTile(state, 2, 6, 4)).toBe(false); // the wall at 6,4
+    place(state, 2, 9, 2);
+    expect(centerOnTile(state, 2, 10, 2)).toBe(false); // the box
+    expect(centerOnTile(state, 1, 1, 2)).toBe(false); // the seeker cannot move while hiding
+  });
+
+  it('lines a big disguise up with the grid like the real object', () => {
+    const state = match(2);
+    const p = player(state, 2)!;
+    p.disguise = 'bed'; // 2 x 2: its centre sits on a tile corner
+    p.x = c(3) + 5; p.y = c(2) - 3;
+    const [ax, ay] = snapAnchor(p.x, p.y, 2, 2);
+    expect(centerOnTile(state, 2, ax, ay)).toBe(true);
+    expect([p.x % TILE, p.y % TILE]).toEqual([0, 0]);
+  });
+
+  it('works for found hiders and seekers only through movement rules', () => {
+    const state = match(2);
+    toSeeking(state);
+    place(state, 2, 4, 3);
+    expect(centerOnTile(state, 2, 4, 3)).toBe(true);
+    player(state, 2)!.found = true;
+    expect(centerOnTile(state, 2, 5, 3)).toBe(false);
   });
 });

@@ -1,6 +1,6 @@
 // Pure game rules. No Phaser, no network. Times are host milliseconds.
 import {
-  BODY_SIZE, DISGUISE_COOLDOWN, DISGUISE_RANGE, FIRE_DELAY, FIRE_TOLERANCE, HIDER_SPEED, MAG_SIZE, MISS_COST,
+  BODY_SIZE, CENTER_RANGE, DISGUISE_COOLDOWN, DISGUISE_RANGE, FIRE_DELAY, FIRE_TOLERANCE, HIDER_SPEED, MAG_SIZE, MISS_COST,
   INFECTION_AMMO, INFECTION_TURN_SECONDS, SCORE_LAST_HIDER,
   RELOAD_SECONDS, ROUND_END_SECONDS, ROUND_LENGTHS, SCORE_FIND, SCORE_FIND_ALL, SCORE_SURVIVE,
   SEEKER_HEALTH, SEEKER_SPEED, SHOT_RANGE, TILE, WHISTLE_INTERVAL, WHISTLE_STAGGER, MIN_PLAYERS,
@@ -16,7 +16,9 @@ import type { MapDef } from '../maps/types';
 export interface PropInstance { index: number; type: PropType; x: number; y: number }
 export interface CompiledMap {
   id: MapId; def: MapDef; w: number; h: number;
-  solid: Uint8Array; props: PropInstance[]; disguisable: string[];
+  solid: Uint8Array; props: PropInstance[];
+  /** Every kind of object on the map (all can be copied); `small` is the one-tile, non-scenery kinds. */
+  disguisable: string[]; small: string[];
 }
 
 export function compileMap(def: MapDef): CompiledMap {
@@ -31,7 +33,8 @@ export function compileMap(def: MapDef): CompiledMap {
     return { index, type, x: (tx + type.w / 2) * TILE, y: (ty + type.h / 2) * TILE };
   });
   const disguisable = [...new Set(props.filter(p => p.type.disguisable).map(p => p.type.id))].sort();
-  return { id: def.id, def, w, h, solid, props, disguisable };
+  const small = [...new Set(props.filter(p => p.type.disguisable && !p.type.scenery).map(p => p.type.id))].sort();
+  return { id: def.id, def, w, h, solid, props, disguisable, small };
 }
 
 export function wallAt(map: CompiledMap, tx: number, ty: number): boolean {
@@ -62,6 +65,43 @@ function forEachBlocker(map: CompiledMap, x: number, y: number, half: number,
 
 function overlapsBlocker(map: CompiledMap, x: number, y: number, half: number, cx: number, cy: number, hw: number, hh: number) {
   return Math.abs(cx - x) < half + hw - EPS && Math.abs(cy - y) < half + hh - EPS;
+}
+
+/** True when a body box at (x, y) touches no wall or solid prop. */
+export function bodyFits(map: CompiledMap, x: number, y: number, half = BODY_SIZE / 2) {
+  let fits = true;
+  forEachBlocker(map, x, y, half, (cx, cy, hw, hh) => { if (overlapsBlocker(map, x, y, half, cx, cy, hw, hh)) fits = false; });
+  return fits;
+}
+
+/** Footprint in tiles of what a hider looks like: their disguise, or one tile. */
+export function shapeOf(disguise: string | null): [number, number] {
+  if (!disguise) return [1, 1];
+  const type = propType(disguise);
+  return [type.w, type.h];
+}
+
+/** Top-left tile of the grid-aligned footprint closest to a w x h shape centred at (x, y). */
+export function snapAnchor(x: number, y: number, w = 1, h = 1): [number, number] {
+  return [Math.round(x / TILE - w / 2), Math.round(y / TILE - h / 2)];
+}
+
+/** Centre of a w x h footprint whose top-left tile is (ax, ay): where a real object of that size sits. */
+export function anchorCenter(ax: number, ay: number, w = 1, h = 1): [number, number] {
+  return [(ax + w / 2) * TILE, (ay + h / 2) * TILE];
+}
+
+/**
+ * Where a hider may snap to: lined up with the grid exactly like a real object of
+ * their shape (top-left tile ax, ay), within CENTER_RANGE and with room to stand. Else null.
+ */
+export function centerTarget(map: CompiledMap, x: number, y: number, ax: number, ay: number, w = 1, h = 1): [number, number] | null {
+  if (!Number.isInteger(ax) || !Number.isInteger(ay)) return null;
+  for (let dy = 0; dy < h; dy++) for (let dx = 0; dx < w; dx++) if (wallAt(map, ax + dx, ay + dy)) return null;
+  const [cx, cy] = anchorCenter(ax, ay, w, h);
+  // A little slack covers movement between the guest's drop and the host tick.
+  if (Math.hypot(cx - x, cy - y) > CENTER_RANGE + 12 || !bodyFits(map, cx, cy)) return null;
+  return [cx, cy];
 }
 
 /** Axis-separated move with sliding against walls and solid props. */
@@ -277,7 +317,9 @@ function beginSeeking(state: MatchState): GameEvent[] {
   const lengths = ROUND_LENGTHS[state.settings.length];
   for (const p of state.players) {
     if (p.role === 'hider' && !p.disguise) {
-      p.disguise = map.disguisable[Math.floor(random(state) * map.disguisable.length)] ?? null;
+      // Undecided hiders get a random small object, not a forklift.
+      const pool = map.small.length ? map.small : map.disguisable;
+      p.disguise = pool[Math.floor(random(state) * pool.length)] ?? null;
     }
   }
   round.phase = 'seeking';
@@ -347,14 +389,20 @@ export function speedOf(p: Player) {
   return p.role === 'seeker' ? SEEKER_SPEED : HIDER_SPEED;
 }
 
-/** Nearest disguisable prop within range of a point, or null. */
-/** Nearest copyable prop in reach, skipping the kind named in `except` (what you already are). */
+/** Distance from a point to the edge of a prop's footprint (0 inside it). */
+export function propDistance(prop: PropInstance, x: number, y: number) {
+  const dx = Math.max(0, Math.abs(x - prop.x) - prop.type.w * TILE / 2);
+  const dy = Math.max(0, Math.abs(y - prop.y) - prop.type.h * TILE / 2);
+  return Math.hypot(dx, dy);
+}
+
+/** Nearest copyable prop in reach of its footprint, skipping the kind named in `except` (what you already are). */
 export function nearestDisguise(map: CompiledMap, x: number, y: number, range = DISGUISE_RANGE, except: string | null = null) {
   let best: PropInstance | null = null;
   let bestD = range;
   for (const prop of map.props) {
     if (!prop.type.disguisable || prop.type.id === except) continue;
-    const d = Math.hypot(prop.x - x, prop.y - y);
+    const d = propDistance(prop, x, y);
     if (d <= bestD) { best = prop; bestD = d; }
   }
   return best;
@@ -368,13 +416,28 @@ export function disguise(state: MatchState, seat: number, propIndex: number): bo
   if (!Number.isInteger(propIndex)) return false;
   const prop = map.props[propIndex];
   // A little slack covers movement between the guest's key press and the host tick.
-  if (!prop || !prop.type.disguisable || Math.hypot(prop.x - p.x, prop.y - p.y) > DISGUISE_RANGE + 12) return false;
+  if (!prop || !prop.type.disguisable || propDistance(prop, p.x, p.y) > DISGUISE_RANGE + 12) return false;
   if (seeking) {
     // Free while hiding; once the seeker is out, each change starts a cooldown.
     if (prop.type.id === p.disguise || state.now < (state.disguiseReadyAt[seat] ?? 0)) return false;
     state.disguiseReadyAt[seat] = state.now + DISGUISE_COOLDOWN * 1000;
   }
   p.disguise = prop.type.id;
+  return true;
+}
+
+/**
+ * A hider drags themselves onto a nearby spot and lands exactly where a real object of
+ * their shape would sit (the centre of a tile for one-tile objects), so hiding
+ * well is about choosing the right object and place, not pixel-perfect walking.
+ */
+export function centerOnTile(state: MatchState, seat: number, tx: number, ty: number): boolean {
+  const p = player(state, seat);
+  const map = currentMap(state);
+  if (!p || !map || p.role !== 'hider' || !canMove(state, p)) return false;
+  const target = centerTarget(map, p.x, p.y, tx, ty, ...shapeOf(p.disguise));
+  if (!target) return false;
+  [p.x, p.y] = target;
   return true;
 }
 

@@ -55,6 +55,8 @@ describe('hider bots', () => {
         const bot = m.p(seat);
         expect(bot.disguise, `seat ${seat}`).not.toBeNull();
         expect(outOfPlace(map, nav, bot), `seat ${seat} at ${bot.x},${bot.y}`).toBe(false);
+        // Exactly on a tile centre, as a human gets by dragging.
+        expect([bot.x % TILE, bot.y % TILE], `seat ${seat}`).toEqual([TILE / 2, TILE / 2]);
         spots.add(`${Math.floor(bot.x / TILE)},${Math.floor(bot.y / TILE)}`);
       }
       expect(spots.size).toBe(4);

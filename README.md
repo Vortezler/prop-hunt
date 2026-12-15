@@ -7,7 +7,7 @@ A 2D top-down Prop Hunt for 2–6 players, played from a [Game Hub](https://kumo
 ## How a match works
 
 - Everyone takes one turn as the seeker, in seat order. The host picks a mode (Classic or Infection), a map (or Rotate) and a round length on the setup screen.
-- **Hiding** (20/30/45 s): the seeker cannot move and sees the whole map zoomed out, with only the real objects (no players), to learn what belongs where. Hiders walk up to an object and copy it. They can keep changing disguise until hiding ends.
+- **Hiding** (20/30/45 s): the seeker cannot move and sees the whole map zoomed out, with only the real objects (no players), to learn what belongs where. Hiders walk up to any object on the map (small things, or big furniture like beds, sofas and shelving) and copy it. They can keep changing disguise until hiding ends.
 - **Seeking** (2/3/5 min): hiders can still move and change disguise, but after each change they must wait 5 seconds before the next (changes while hiding are free). Every 60 seconds each hider whistles, a few seconds apart, and the sound comes from where they are.
 - The seeker starts with 100 health and a 17-round magazine. Hitting a real object costs 5 health; hitting a wall is free. A hit on a hider finds them, and found hiders spectate.
 - The round ends when every hider is found, the timer runs out, or the seeker's health reaches 0. If any hiders are left, everyone's view zooms out to the whole map and the remaining hiders are outlined in red, with their name and the object they were.
@@ -31,6 +31,8 @@ Pick **Infection** as the mode on the setup screen. Everything above applies, ex
 | Click | Shoot (seeker) |
 | R | Reload (seeker) |
 | E | Copy the highlighted object (hider; 5 s cooldown while seeking) |
+| Drag yourself (mouse) | Hider: drop onto a nearby spot to line up exactly with the floor tiles, like a real object |
+| Q | Hider: line up exactly with the tiles where you stand |
 | Tab (hold) | Scoreboard |
 
 Click the game once so it has keyboard focus.
@@ -39,7 +41,7 @@ Click the game once so it has keyboard focus.
 
 Open https://vortezler.github.io/prop-hunt/, type a name, choose 1–5 computer players and press **Play against bots**. Everything runs in your browser. `?solo=1&bots=3` skips the start page.
 
-- **Hider bots** pick a spot during hiding: a free tile beside an object of the same kind. They walk there and copy it. While seeking they sometimes move to a new spot (often just after whistling, and never while the seeker is in sight) and copy the object there.
+- **Hider bots** pick a spot during hiding: a free tile beside an object of the same kind. They walk there, line up exactly with the tile and copy it. While seeking they sometimes move to a new spot (often just after whistling, and never while the seeker is in sight) and copy the object there.
 - **The seeker bot** only uses what a player could see or hear. It shoots a hider it sees moving, or changing into a different object, on its screen. It shoots an object close by that is clearly out of place: off the tile grid, inside furniture, left on a hider spawn point, or with nothing of the same kind nearby. When it hears a whistle, or footsteps close by, it walks over and shoots the objects nearest the sound. Wrong guesses cost it health like anyone else.
 
 ## Playing through Game Hub

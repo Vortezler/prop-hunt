@@ -19,7 +19,7 @@ import {
 } from '../shared/constants';
 import type { GameEvent, InputState, Player } from '../shared/types';
 import type { HostSim } from '../sim/host';
-import { castShot, currentMap, isInfection, lineOfSight, player, turning, type CompiledMap, type PropInstance } from '../sim/world';
+import { castShot, currentMap, isInfection, propDistance, lineOfSight, player, turning, type CompiledMap, type PropInstance } from '../sim/world';
 import { centerOf, navFor, pathTo, reach, tileOf, walkable, type Nav, type Tile } from './nav';
 
 export const BOT_NAMES = ['Pip', 'Moss', 'Juniper', 'Biscuit', 'Wren', 'Clove', 'Tuck', 'Nell'];
@@ -48,6 +48,7 @@ interface Bot {
   roamAt?: number; // while seeking: when to look for a new spot (ms)
   moving: boolean;
   disguiseTryAt: number;
+  settleTryAt: number;
   // seeker
   seen: Map<number, { x: number; y: number; d: string | null }>;
   target?: { seat: number; readyAt: number; shots: number; until: number };
@@ -83,7 +84,7 @@ export class BotDriver {
     this.bots = seats.map(seat => ({
       seat, seq: 0, round: -1, walker: { path: [], lastX: 0, lastY: 0, stuck: 0 },
       seen: new Map(), ignore: new Map(), shotAt: new Set(), lastShotAt: -Infinity, repathAt: 0, noises: [],
-      moving: false, disguiseTryAt: 0,
+      moving: false, disguiseTryAt: 0, settleTryAt: 0,
     }));
   }
 
@@ -133,6 +134,7 @@ export class BotDriver {
     bot.roamAt = undefined;
     bot.moving = false;
     bot.disguiseTryAt = 0;
+    bot.settleTryAt = 0;
     bot.seen.clear();
     bot.target = undefined;
     bot.investigate = undefined;
@@ -197,6 +199,7 @@ export class BotDriver {
       const left = round.endsAt - now;
       if (!bot.spot) this.chooseSpot(bot, me, map, nav, Math.max(3, Math.floor(((left / 1000 - 3) * HIDER_SPEED * 0.85) / TILE)));
       this.input(bot, this.walk(bot, me, HIDER_SPEED, dt, 0));
+      if (!bot.walker.path.length) this.settle(bot, me);
       if (!bot.walker.path.length && bot.copyProp !== undefined && map.props[bot.copyProp].type.id !== me.disguise) {
         this.send(bot, { t: 'disguise', propIndex: bot.copyProp });
       }
@@ -224,7 +227,7 @@ export class BotDriver {
     if (bot.moving) {
       const close = seekerSeen && Math.hypot(seeker!.x - me.x, seeker!.y - me.y) <= 8 * TILE;
       if (!close) input = this.walk(bot, me, HIDER_SPEED, dt, 0); // freeze while the seeker is close and in sight
-      if (!bot.walker.path.length) bot.moving = false;
+      if (!bot.walker.path.length) { bot.moving = false; this.settle(bot, me); }
     }
     this.input(bot, input);
     // Settled at a new spot: copy the object beside it once the cooldown allows.
@@ -232,6 +235,16 @@ export class BotDriver {
       bot.disguiseTryAt = now + 500;
       this.send(bot, { t: 'disguise', propIndex: bot.copyProp });
     }
+  }
+
+  /** Arrived: stand exactly on the spot's centre, as a human would by dragging. */
+  private settle(bot: Bot, me: Player) {
+    const now = this.host.state.now;
+    if (!bot.spot || now < bot.settleTryAt) return;
+    const [cx, cy] = centerOf(bot.spot);
+    if (me.x === cx && me.y === cy) return;
+    bot.settleTryAt = now + 1000; // at most once a second, so a refused snap cannot use up the message budget
+    this.send(bot, { t: 'center', tx: bot.spot[0], ty: bot.spot[1] });
   }
 
   /** Pick a free tile beside a copyable object, between minTiles and maxTiles away; false when none fits. */
@@ -251,7 +264,7 @@ export class BotDriver {
         const index = nav.propAt[ny * nav.w + nx];
         if (index < 0) continue;
         const type = map.props[index].type;
-        if (!type.disguisable || type.w !== 1 || type.h !== 1) continue;
+        if (!type.disguisable || type.scenery || type.w !== 1 || type.h !== 1) continue;
         // More copies of the same kind nearby blend in better.
         const copies = map.props.filter(p => p.type.id === type.id && Math.abs(p.x - (tx + 0.5) * TILE) <= 3 * TILE
           && Math.abs(p.y - (ty + 0.5) * TILE) <= 3 * TILE).length;
@@ -444,7 +457,7 @@ function nearestDisguisable(map: CompiledMap, x: number, y: number): PropInstanc
   let bestD = DISGUISE_RANGE + 8;
   for (const p of map.props) {
     if (!p.type.disguisable) continue;
-    const d = Math.hypot(p.x - x, p.y - y);
+    const d = propDistance(p, x, y);
     if (d < bestD) { best = p; bestD = d; }
   }
   return best;

@@ -36,8 +36,9 @@ export function checkMap(def: MapDef): string[] {
   // Counts
   if (def.props.length < MIN_PROPS) err(`${def.props.length} props, need ${MIN_PROPS}`);
   const copies = new Map<string, number>();
-  for (const [id] of def.props) if (PROPS.get(id)?.disguisable) copies.set(id, (copies.get(id) ?? 0) + 1);
-  if (copies.size < MIN_TYPES) err(`${copies.size} disguisable types, need ${MIN_TYPES}`);
+  // Small objects need several copies so hiders can blend in; scenery can be one-off.
+  for (const [id] of def.props) if (PROPS.get(id) && !PROPS.get(id)!.scenery) copies.set(id, (copies.get(id) ?? 0) + 1);
+  if (copies.size < MIN_TYPES) err(`${copies.size} small object types, need ${MIN_TYPES}`);
   for (const [id, n] of copies) if (n < MIN_COPIES) err(`only ${n} copies of ${id}, need ${MIN_COPIES}`);
 
   // Spawns
@@ -67,12 +68,14 @@ export function checkMap(def: MapDef): string[] {
     if (open(x, y) && !seen.has(x + ',' + y)) err(`unreachable tile ${x},${y}`);
   }
   if (!seen.has(def.seekerSpawn.join(','))) err('seeker spawn unreachable');
-  // Every disguisable prop must be copyable from a reachable tile.
+  // Every prop must be copyable from a reachable tile touching its footprint.
   def.props.forEach(([id, tx, ty], i) => {
-    if (!PROPS.get(id)?.disguisable) return;
+    const type = PROPS.get(id);
+    if (!type?.disguisable) return;
     let ok = false;
-    for (let dy = -1; dy <= 1 && !ok; dy++) for (let dx = -1; dx <= 1; dx++) {
-      if (seen.has(`${tx + dx},${ty + dy}`) && !(dx === 0 && dy === 0 && solidTile.has(`${tx},${ty}`))) { ok = true; break; }
+    for (let y = ty - 1; y <= ty + type.h && !ok; y++) for (let x = tx - 1; x <= tx + type.w; x++) {
+      const inside = x >= tx && x < tx + type.w && y >= ty && y < ty + type.h;
+      if (seen.has(`${x},${y}`) && !(inside && solidTile.has(`${x},${y}`))) { ok = true; break; }
     }
     if (!ok) err(`${id} #${i} at ${tx},${ty} cannot be reached to copy`);
   });
@@ -82,7 +85,7 @@ export function checkMap(def: MapDef): string[] {
 const all = MAP_DEFS.flatMap(def => {
   const errors = checkMap(def);
   const types = new Set(def.props.filter(([id]) => PROPS.get(id)?.disguisable).map(([id]) => id));
-  console.log(`${def.id}: ${def.props.length} props, ${types.size} disguisable types`);
+  console.log(`${def.id}: ${def.props.length} props, ${types.size} copyable types`);
   return errors;
 });
 if (all.length) {

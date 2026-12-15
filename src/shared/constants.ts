@@ -23,9 +23,12 @@ export const SEEKER_SPEED = 150; // px/s
 export const HIDER_SPEED = 140; // px/s
 export const BODY_SIZE = 22; // px, movement box and undisguised hit box
 
-export const DISGUISE_RANGE = 1.5 * TILE;
+/** How close (px) a hider must be to the edge of an object's footprint to copy it. */
+export const DISGUISE_RANGE = 1 * TILE;
 /** Seconds between disguise changes once seeking starts (none while hiding). */
 export const DISGUISE_COOLDOWN = 5;
+/** How far (px, centre to centre) a hider may drag themselves to snap onto a tile centre. */
+export const CENTER_RANGE = 1.5 * TILE;
 
 export const SEEKER_HEALTH = 100;
 export const MISS_COST = 5; // health lost when a shot hits a real object

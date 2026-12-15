@@ -155,6 +155,47 @@ test('Infection: a found hider becomes a seeker with 20 bullets; the last hider 
   await context.close();
 });
 
+test('a hider drags themselves onto a tile and lands exactly on its centre', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 1024, height: 640 } });
+  const room = 'pw-drag' + Date.now();
+  const [a, b] = [await context.newPage(), await context.newPage()];
+  await open(a, `host=1&room=${room}&name=Ana`);
+  await open(b, `room=${room}&name=Ben`);
+  await expect(a.locator('.roster li')).toHaveCount(2);
+  await a.selectOption('#setup-length', 'short');
+  await a.click('#setup-start');
+  await waitPhase(b, 'hiding');
+  // Nudge Ben (a guest hider) off-centre on the host.
+  const start = await host<{ x: number; y: number }>(a, `(() => {
+    const ben = window.propHunt.host.state.players.find(p => p.seat === 2);
+    ben.x += 9; ben.y -= 6; return { x: ben.x, y: ben.y };
+  })()`);
+  await b.bringToFront();
+  await expect(b.locator('.hud-hint')).toContainText('Off-centre', { timeout: 5000 });
+  const toScreen = (wx: number, wy: number) => b.evaluate(([x, y]) => {
+    const s = (window as any).propHunt; const cam = s.game.scene.getScene('Match').cameras.main;
+    const r = s.game.canvas.getBoundingClientRect();
+    return { x: (x - cam.worldView.x) * cam.zoom + r.left, y: (y - cam.worldView.y) * cam.zoom + r.top };
+  }, [wx, wy]);
+  const [from, to] = [await toScreen(start.x, start.y), await toScreen(start.x + 32, start.y)];
+  await b.mouse.move(from.x, from.y);
+  await b.mouse.down();
+  await b.mouse.move(to.x, to.y, { steps: 6 });
+  await expect(b.locator('.hud-hint')).toContainText('Drop nearby');
+  await b.mouse.up();
+  const target = { x: (Math.floor((start.x + 32) / 32) + 0.5) * 32, y: (Math.floor(start.y / 32) + 0.5) * 32 };
+  await expect.poll(() => host(a, `(() => { const p = window.propHunt.host.state.players.find(p => p.seat === 2); return [p.x, p.y]; })()`))
+    .toEqual([target.x, target.y]);
+  await expect(b.locator('.hud-hint')).not.toContainText('Off-centre');
+  // Q snaps in place too.
+  await host(a, `(() => { const ben = window.propHunt.host.state.players.find(p => p.seat === 2); ben.x += 5; ben.y += 4; })()`);
+  await expect(b.locator('.hud-hint')).toContainText('Off-centre', { timeout: 5000 });
+  await b.keyboard.press('KeyQ');
+  await expect.poll(() => host(a, `(() => { const p = window.propHunt.host.state.players.find(p => p.seat === 2); return [p.x, p.y]; })()`))
+    .toEqual([target.x, target.y]);
+  await context.close();
+});
+
 test('a guest leaving mid-round does not end the match', async ({ browser }) => {
   const context = await browser.newContext();
   const room = 'pw-leave' + Date.now();

@@ -1,21 +1,22 @@
 // Prop catalog. `w`/`h` are the footprint in tiles; `bw`/`bh` the collision
 // and hit box in world pixels, centred on the footprint. Every prop stops
 // shots; `solid` only controls whether players walk through it.
-// Disguisable props are all one tile so any hider fits wherever a copy fits.
+// Every prop can be copied. `scenery` marks the big or one-off furniture; the
+// map checks only require several copies of the small, non-scenery kinds.
 
 export interface PropType {
   id: string; name: string;
   w: number; h: number; bw: number; bh: number;
-  solid: boolean; disguisable: boolean;
+  solid: boolean; disguisable: boolean; scenery: boolean;
 }
 
 const t = (id: string, name: string, bw: number, bh: number, solid = true): PropType =>
-  ({ id, name, w: 1, h: 1, bw, bh, solid, disguisable: true });
+  ({ id, name, w: 1, h: 1, bw, bh, solid, disguisable: true, scenery: false });
 const s = (id: string, name: string, w: number, h: number, inset = 2, solid = true): PropType =>
-  ({ id, name, w, h, bw: w * 32 - inset * 2, bh: h * 32 - inset * 2, solid, disguisable: false });
+  ({ id, name, w, h, bw: w * 32 - inset * 2, bh: h * 32 - inset * 2, solid, disguisable: true, scenery: true });
 
 export const PROP_TYPES: PropType[] = [
-  // Disguisable (one tile)
+  // Small objects (one tile)
   t('chair', 'Chair', 22, 24),
   t('stool', 'Stool', 18, 18),
   t('side_table', 'Side table', 24, 24),
@@ -42,7 +43,7 @@ export const PROP_TYPES: PropType[] = [
   t('toolbox', 'Toolbox', 22, 16, false),
   t('drum', 'Oil drum', 24, 28),
   t('tire', 'Tire', 24, 24),
-  // Scenery
+  // Scenery (copyable too)
   s('bed', 'Bed', 2, 2),
   s('sofa', 'Sofa', 3, 1),
   s('table', 'Table', 2, 1),

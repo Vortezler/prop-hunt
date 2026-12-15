@@ -6,7 +6,7 @@ import type {
   GameEvent, HostMessage, InputState, MapId, RosterEntry, Settings, SnapPlayer, SnapRound, WireEvent,
 } from '../shared/types';
 import {
-  canMove, createMatch, currentMap, disguise, player, reload, setConnected, setInput, shoot, speedOf, startMatch, step, stepBody, turning,
+  canMove, centerOnTile, createMatch, currentMap, disguise, player, reload, setConnected, setInput, shoot, speedOf, startMatch, step, stepBody, turning,
   type MapResolver, type MatchState,
 } from './world';
 
@@ -130,6 +130,9 @@ export class HostSim {
       }
       case 'disguise':
         if (typeof msg.propIndex === 'number') disguise(this.state, seat, msg.propIndex);
+        return;
+      case 'center':
+        if (typeof msg.tx === 'number' && typeof msg.ty === 'number') centerOnTile(this.state, seat, msg.tx, msg.ty);
         return;
       case 'shoot':
         if (typeof msg.aim === 'number') this.emit(shoot(this.state, seat, msg.aim));

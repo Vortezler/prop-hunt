@@ -1,7 +1,7 @@
 import Phaser from 'phaser';
 import { MAP_H, MAP_W, TICK_HZ, TILE } from '../../shared/constants';
 import { propType } from '../../maps/props';
-import { nearestDisguise, type CompiledMap, type PropInstance } from '../../sim/world';
+import { anchorCenter, centerTarget, nearestDisguise, shapeOf, snapAnchor, type CompiledMap, type PropInstance } from '../../sim/world';
 import type { WireEvent } from '../../shared/types';
 import type { Session } from '../session';
 import { FLOOR_KEYS } from './Boot';
@@ -15,6 +15,8 @@ const SIDE_PANEL = 352; // screen px kept clear on the right during the reveal: 
 const SIDE_MIN_WIDTH = 900; // narrower screens skip the side scoreboard
 
 type CameraMode = 'follow' | 'overview' | 'reveal';
+const GRAB_RADIUS = 26; // px around your own sprite where a press starts a drag
+const OFF_CENTER = 1; // px from the grid-aligned spot that counts as off-centre
 
 interface PlayerSprites { body: Phaser.GameObjects.Image; gun: Phaser.GameObjects.Image }
 
@@ -31,6 +33,9 @@ export class Match extends Phaser.Scene {
   private zoom = 1;
   private mode: CameraMode = 'follow';
   private ease = 0; // seconds of smoothing left after a camera mode change
+  private dragging = false;
+  private ghost!: Phaser.GameObjects.Image;
+  private dropBox!: Phaser.GameObjects.Graphics;
   /** Seats outlined by the last frame's reveal (read by the browser tests). */
   revealed: number[] = [];
   private highlight!: Phaser.GameObjects.Graphics;
@@ -50,6 +55,9 @@ export class Match extends Phaser.Scene {
     this.mapId = '';
     this.fx = this.add.graphics().setDepth(1e6);
     this.outlines = this.add.graphics().setDepth(1e6 + 3);
+    this.dropBox = this.add.graphics().setDepth(1e6 + 5);
+    this.ghost = this.add.image(0, 0, 'player0').setScale(2).setAlpha(0.6).setDepth(1e6 + 4).setVisible(false);
+    this.dragging = false;
     this.labels = [];
     this.mode = 'follow';
     this.revealed = [];
@@ -63,7 +71,15 @@ export class Match extends Phaser.Scene {
     this.input.mouse?.disableContextMenu();
     this.input.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
       window.focus();
-      if (pointer.button === 0) this.tryShoot(pointer);
+      if (pointer.button !== 0) return;
+      if (this.canDrag() && this.overSelf(pointer)) this.dragging = true;
+      else this.tryShoot(pointer);
+    });
+    this.input.on('pointerup', (pointer: Phaser.Input.Pointer) => {
+      if (!this.dragging) return;
+      this.dragging = false;
+      const world = this.cameras.main.getWorldPoint(pointer.x, pointer.y);
+      this.centerOn(world.x, world.y);
     });
     this.events.once('shutdown', () => this.scale.off('resize', this.fit, this));
     this.game.events.emit('scene', 'Match');
@@ -104,6 +120,53 @@ export class Match extends Phaser.Scene {
       this.sprites.set(seat, s);
     }
     return s;
+  }
+
+  /** Hiders still in play may drag themselves onto a tile centre. */
+  private canDrag() {
+    const client = this.session.client;
+    const me = client?.me();
+    return !!client && !!me && me.r === 0 && !me.f && client.canMove();
+  }
+
+  private overSelf(pointer: Phaser.Input.Pointer) {
+    const [x, y] = this.session.client!.selfDraw(0);
+    const world = this.cameras.main.getWorldPoint(pointer.x, pointer.y);
+    return Math.abs(world.x - x) <= GRAB_RADIUS && Math.abs(world.y - y) <= GRAB_RADIUS;
+  }
+
+  /** Your footprint (disguise size) and the grid-aligned spot nearest a world point. */
+  private snapSpot(x: number, y: number) {
+    const client = this.session.client!;
+    const [w, h] = shapeOf(client.me()?.d ?? null);
+    const [ax, ay] = snapAnchor(x, y, w, h);
+    return { ax, ay, w, h, ok: !!centerTarget(client.map, client.x, client.y, ax, ay, w, h) };
+  }
+
+  /** Ask the host to line you up with the grid nearest (x, y) (it checks range and space). */
+  private centerOn(x: number, y: number) {
+    if (!this.canDrag()) return;
+    const spot = this.snapSpot(x, y);
+    if (spot.ok) this.session.sendAction({ t: 'center', tx: spot.ax, ty: spot.ay });
+  }
+
+  /** While dragging: a see-through copy of you on the tile you would land on, boxed green or red. */
+  private drawDrag(hider: boolean) {
+    const client = this.session.client!;
+    if (this.dragging && (!hider || !this.canDrag() || !this.input.activePointer.isDown)) this.dragging = false;
+    this.dropBox.clear();
+    this.ghost.setVisible(this.dragging);
+    const canvas = this.game.canvas;
+    const cursor = this.dragging ? 'grabbing' : hider && this.canDrag() && this.overSelf(this.input.activePointer) ? 'grab' : '';
+    if (canvas.style.cursor !== cursor) canvas.style.cursor = cursor;
+    if (!this.dragging) return;
+    const world = this.cameras.main.getWorldPoint(this.input.activePointer.x, this.input.activePointer.y);
+    const { ax, ay, w, h, ok } = this.snapSpot(world.x, world.y);
+    const me = client.me()!;
+    this.ghost.setTexture(me.d ? 'prop-' + me.d : 'player' + ((client.seat - 1) % 6)).setFlipX(false);
+    this.ghost.setPosition(...anchorCenter(ax, ay, w, h));
+    this.dropBox.lineStyle(2 / this.zoom, ok ? 0x6dff8a : 0xff5b5b, 1);
+    this.dropBox.strokeRect(ax * TILE, ay * TILE, w * TILE, h * TILE);
   }
 
   private tryShoot(pointer: Phaser.Input.Pointer) {
@@ -151,6 +214,8 @@ export class Match extends Phaser.Scene {
       if (this.target && keys.take('KeyE') && cooldown <= 0) this.session.sendAction({ t: 'disguise', propIndex: this.target.index });
     } else keys.take('KeyE');
     if (keys.take('KeyR') && client.isSeeker()) this.session.sendAction({ t: 'reload' });
+    if (keys.take('KeyQ') && hider) this.centerOn(client.x, client.y);
+    this.drawDrag(hider);
 
     // Seeker during hiding: the bare map. Round over with hiders left: show where they were.
     const survivors = client.phase === 'roundEnd'
@@ -168,7 +233,7 @@ export class Match extends Phaser.Scene {
     else if (client.phase === 'hiding' && hider) {
       const current = me?.d ? propType(me.d).name : null;
       hint = this.target ? `Press E to copy: ${this.target.type.name}` + (current ? ` (now: ${current})` : '')
-        : current ? `Disguised as ${current}. Find another object to switch.` : 'Walk up to a small object and press E to copy it.';
+        : current ? `Disguised as ${current}. Find another object to switch.` : 'Walk up to any object and press E to copy it.';
     } else if (client.phase === 'seeking' && hider && me?.d) {
       const current = propType(me.d).name;
       hint = !this.target ? `You are a ${current}. Blend in, or walk up to another object to switch.`
@@ -180,6 +245,14 @@ export class Match extends Phaser.Scene {
       else if (me?.tu) hint = 'You were found! You join the seekers in a moment…';
       else hint = (me?.am ?? 0) > 0 ? `Click to shoot · ${me!.am} bullets left, no reloads` : 'Out of bullets: you can still walk around, but cannot shoot.';
     }
+    // Off-centre hiders get told how to line up exactly with the grid.
+    if (hider && !me!.f && (client.phase === 'hiding' || client.phase === 'seeking') && !this.dragging) {
+      const { ax, ay, w, h } = this.snapSpot(client.x, client.y);
+      const [sx, sy] = anchorCenter(ax, ay, w, h);
+      const off = Math.hypot(client.x - sx, client.y - sy);
+      if (off > OFF_CENTER) hint += (hint ? ' · ' : '') + 'Off-centre: drag yourself onto a tile, or press Q';
+    }
+    if (this.dragging) hint = 'Drop nearby to line up exactly with the floor tiles, like a real object.';
     if (mode === 'reveal') hint = 'Outlined in red: where the remaining hiders were hiding.';
     // During the reveal the scoreboard sits beside the map when there is room; otherwise it waits for Tab.
     const side = mode === 'reveal' && this.scale.width > SIDE_MIN_WIDTH;
@@ -225,7 +298,8 @@ export class Match extends Phaser.Scene {
     this.highlight.clear();
     if (this.target) {
       this.highlight.lineStyle(2, 0xffe066, 0.9);
-      this.highlight.strokeRect(this.target.x - 17, this.target.y - 17, 34, 34);
+      const w = this.target.type.w * TILE + 2, h = this.target.type.h * TILE + 2;
+      this.highlight.strokeRect(this.target.x - w / 2, this.target.y - h / 2, w, h);
     }
   }
 
