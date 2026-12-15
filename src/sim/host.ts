@@ -6,7 +6,7 @@ import type {
   GameEvent, HostMessage, InputState, MapId, RosterEntry, Settings, SnapPlayer, SnapRound, WireEvent,
 } from '../shared/types';
 import {
-  createMatch, disguise, player, reload, setConnected, setInput, shoot, startMatch, step, turning,
+  canMove, createMatch, currentMap, disguise, player, reload, setConnected, setInput, shoot, speedOf, startMatch, step, stepBody, turning,
   type MapResolver, type MatchState,
 } from './world';
 
@@ -20,7 +20,15 @@ export interface HostLink {
   isRelayed(seat: number): boolean;
 }
 
-interface Ack { seq: number; appliedTick: number }
+/**
+ * Per-seat input bookkeeping. Direct (WebRTC) guests send one input per tick: each is
+ * queued and used exactly once, in order, so a burst of late packets is not collapsed
+ * and the host ends up exactly where the guest predicted. `seq` is the last input used.
+ * Relayed guests send only on change, so for them the last input repeats and `seq`
+ * advances with it.
+ */
+interface Ack { seq: number; received: number; queue: InputState[]; seqs: number[] }
+const MAX_QUEUED_INPUTS = 4; // about 130 ms; past this, extra inputs are applied in the same tick
 
 const INPUT_RATE = 90; // messages per second per guest before drops
 const SHOOT_RATE = 12;
@@ -99,13 +107,25 @@ export class HostSim {
       case 'input': {
         const { seq, aim } = msg;
         if (!Number.isInteger(seq) || (seq as number) < 0 || typeof aim !== 'number' || !Number.isFinite(aim)) return;
-        const prev = this.acks.get(seat);
-        if (prev && (seq as number) <= prev.seq) return; // stale or duplicate
         const input: InputState = {
           up: msg.up === true, down: msg.down === true, left: msg.left === true, right: msg.right === true, aim,
         };
-        setInput(this.state, seat, input);
-        this.acks.set(seat, { seq: seq as number, appliedTick: this.tick + 1 });
+        let ack = this.acks.get(seat);
+        if (!ack) {
+          // First input: it becomes the baseline, applied from the next tick.
+          this.acks.set(seat, { seq: (seq as number) - 1, received: seq as number, queue: [input], seqs: [seq as number] });
+          return;
+        }
+        if ((seq as number) <= ack.received) return; // stale or duplicate
+        ack.received = seq as number;
+        if ((seq as number) <= ack.seq) {
+          // Relayed and late: those ticks already ran on the repeated input, so this is just the current input.
+          // (Direct: an input older than one already used arrived out of order; drop it.)
+          if (this.link.isRelayed(seat)) setInput(this.state, seat, input);
+          return;
+        }
+        ack.queue.push(input);
+        ack.seqs.push(seq as number);
         return;
       }
       case 'disguise':
@@ -135,6 +155,22 @@ export class HostSim {
   /** Advance one fixed tick. */
   update(dt = 1 / TICK_HZ) {
     this.tick++;
+    for (const [seat, ack] of this.acks) {
+      const relayed = this.link.isRelayed(seat) && seat !== this.hostSeat;
+      // Running behind after a burst: catch up by moving with the oldest inputs now.
+      while (ack.queue.length > MAX_QUEUED_INPUTS) {
+        const p = player(this.state, seat);
+        const map = currentMap(this.state);
+        const input = ack.queue.shift()!;
+        ack.seq = ack.seqs.shift()!;
+        if (p && map && canMove(this.state, p)) [p.x, p.y] = stepBody(map, p.x, p.y, input, speedOf(p), dt);
+      }
+      const input = ack.queue.shift();
+      if (input) { ack.seq = ack.seqs.shift()!; setInput(this.state, seat, input); }
+      else if (relayed) ack.seq++; // sent only on change: the last input repeats this tick
+      else setInput(this.state, seat, { ...this.state.inputs[seat], up: false, down: false, left: false, right: false });
+      // (Direct guest with nothing queued: stand still this tick; the input is used when it arrives.)
+    }
     this.emit(step(this.state, dt));
     this.recent = this.recent.filter(r => r.until > this.tick);
     this.snapAccum += dt;
@@ -182,8 +218,7 @@ export class HostSim {
 
   ackFor(seat: number) {
     const ack = this.acks.get(seat);
-    if (!ack) return -1;
-    return ack.seq + Math.max(0, this.tick - ack.appliedTick);
+    return ack ? ack.seq : -1;
   }
 
   snapRound(): SnapRound {

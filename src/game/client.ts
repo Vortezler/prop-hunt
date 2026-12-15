@@ -108,7 +108,8 @@ export class GameClient {
     this.phase = msg.round.p;
     this.round = msg.round;
     this.roundReceivedAt = now;
-    if (roundChanged) { this.haveSelf = false; this.history = []; this.samples.clear(); }
+    // Keep the input history: inputs the host has not used yet still apply in the new round.
+    if (roundChanged) { this.haveSelf = false; this.samples.clear(); }
 
     for (const p of msg.players) {
       this.players.set(p.s, p);
@@ -123,11 +124,15 @@ export class GameClient {
     if (!me) return;
     this.disguiseReadyAt = me.cd ? now + me.cd : 0;
     const ack = msg.acks ? msg.acks[this.seat] ?? -1 : msg.ackSeq;
-    if (!this.haveSelf || !this.canMove() || ack < 0) {
+    if (!this.haveSelf || !this.canMove()) {
+      // Take the host's position, plus any inputs already sent that it has not used yet.
+      const first = !this.haveSelf;
       this.x = me.x; this.y = me.y; this.haveSelf = true;
       this.history = this.history.filter(h => h.seq > ack);
+      if (first && this.canMove()) { this.reconcile(me.x, me.y, ack); this.smoothX = 0; this.smoothY = 0; }
       return;
     }
+    if (ack < 0) return; // the host has not used any of our inputs yet: keep predicting
     this.reconcile(me.x, me.y, ack);
   }
 

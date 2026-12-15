@@ -65,15 +65,31 @@ describe('HostSim', () => {
     expect(host.ackFor(2)).toBe(-1);
   });
 
-  it('acknowledges input seq advanced by ticks since it was applied', () => {
+  it('uses each direct input exactly once, in order, and acknowledges the last one used', () => {
     const { host } = setup();
-    host.receive(2, { t: 'input', seq: 10, up: true, down: false, left: false, right: false, aim: 0 });
+    const input = (seq: number) => ({ t: 'input' as const, seq, up: true, down: false, left: false, right: false, aim: 0 });
+    host.receive(2, input(10));
     host.update();
     expect(host.ackFor(2)).toBe(10);
+    host.update(); host.update(); // nothing new arrived: no guessing
+    expect(host.ackFor(2)).toBe(10);
+    // A burst of three lands at once: one per tick, none lost.
+    host.receive(2, input(11)); host.receive(2, input(12)); host.receive(2, input(13));
+    host.update(); expect(host.ackFor(2)).toBe(11);
+    host.update(); expect(host.ackFor(2)).toBe(12);
+    host.update(); expect(host.ackFor(2)).toBe(13);
+    host.receive(2, input(9));
+    host.update();
+    expect(host.ackFor(2)).toBe(13); // stale seq ignored
+  });
+
+  it('repeats a relayed guest\'s last input between its change-only messages', () => {
+    const { host } = setup(new Set([3]));
+    host.receive(3, { t: 'input', seq: 10, up: true, down: false, left: false, right: false, aim: 0 });
+    host.update();
+    expect(host.ackFor(3)).toBe(10);
     host.update(); host.update();
-    expect(host.ackFor(2)).toBe(12);
-    host.receive(2, { t: 'input', seq: 9, up: false, down: false, left: false, right: false, aim: 0 });
-    expect(host.ackFor(2)).toBe(12); // stale seq ignored
+    expect(host.ackFor(3)).toBe(12);
   });
 
   it('puts relayed guests on one shared lane at 5 Hz with repeated events', () => {
