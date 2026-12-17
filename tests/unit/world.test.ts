@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
-  castShot, centerOnTile, compileMap, createMatch, disguise, snapAnchor, moveBody, player, reload, setConnected, setInput,
+  castShot, centerOnTile, compileMap, createMatch, disguise, snapAnchor, speedOf, startChaos, moveBody, player, reload, setConnected, setInput,
   shoot, startMatch, step, whistleSchedule, type MatchState,
 } from '../../src/sim/world';
 import { MAG_SIZE, ROUND_END_SECONDS, ROUND_LENGTHS, TILE } from '../../src/shared/constants';
 import type { MapDef } from '../../src/maps/types';
-import type { GameEvent, RosterEntry, Settings } from '../../src/shared/types';
+import { MAP_IDS, type ChaosKind, type GameEvent, type RosterEntry, type Settings } from '../../src/shared/types';
 
 const testDef: MapDef = {
   id: 'house', name: 'Test',
@@ -319,7 +319,9 @@ describe('round outcomes and scoring', () => {
       run(state, ROUND_LENGTHS.short.hide + ROUND_LENGTHS.short.seek + ROUND_END_SECONDS + 0.1);
     }
     expect(seekers).toEqual([1, 2, 3]);
-    expect(maps).toEqual(['house', 'school', 'warehouse']);
+    // Rotate: a shuffled tour, so every round is on a different map.
+    expect(new Set(maps).size).toBe(3);
+    for (const m of maps) expect(MAP_IDS).toContain(m);
     expect(state.phase).toBe('matchEnd');
   });
 
@@ -517,5 +519,158 @@ describe('centering on the grid', () => {
     expect(centerOnTile(state, 2, 4, 3)).toBe(true);
     player(state, 2)!.found = true;
     expect(centerOnTile(state, 2, 5, 3)).toBe(false);
+  });
+});
+
+describe('knife mode', () => {
+  const knife: Settings = { map: 'house', length: 'normal', mode: 'knife' };
+  function armed(n = 3) {
+    const state = match(n, knife);
+    toSeeking(state);
+    place(state, 1, 5, 2); place(state, 2, 1, 8); place(state, 3, 1, 7);
+    return state;
+  }
+
+  it('stabs only within reach', () => {
+    const state = armed();
+    place(state, 2, 7, 2); // two tiles away: out of reach
+    expect(shoot(state, 1, 0)[0]).toMatchObject({ kind: 'shot', hit: 'none' });
+    run(state, 0.6);
+    place(state, 2, 6, 2); // next tile: in reach
+    const events = shoot(state, 1, 0);
+    expect(events.find(e => e.kind === 'found')).toMatchObject({ seat: 2 });
+  });
+
+  it('chips on real objects, breaks after 12, and the hiders win', () => {
+    const state = armed();
+    place(state, 1, 9, 2); // beside the box
+    for (let i = 0; i < 11; i++) { shoot(state, 1, 0); run(state, 0.6); }
+    expect(state.round!.knife).toBe(1);
+    expect(state.round!.seekerHealth).toBe(100);
+    const events = shoot(state, 1, 0);
+    expect(events.at(-1)).toMatchObject({ kind: 'phase', result: 'knifeBroke' });
+    expect(player(state, 2)!.score).toBe(2);
+    expect(reload(state, 1)).toEqual([]);
+  });
+});
+
+describe('health mode', () => {
+  it('takes five hits to find a hider', () => {
+    const state = match(3, { map: 'house', length: 'normal', mode: 'health' });
+    toSeeking(state);
+    place(state, 1, 5, 2); place(state, 2, 7, 2); place(state, 3, 1, 7);
+    for (let i = 1; i <= 4; i++) {
+      const events = shoot(state, 1, 0);
+      expect(events.find(e => e.kind === 'hit')).toMatchObject({ seat: 2, by: 1, hp: 100 - 20 * i });
+      run(state, 0.3);
+    }
+    expect(player(state, 2)!.found).toBe(false);
+    expect(shoot(state, 1, 0).find(e => e.kind === 'found')).toMatchObject({ seat: 2 });
+    expect(player(state, 1)!.score).toBe(1);
+  });
+});
+
+describe('revolver mode', () => {
+  function armed() {
+    const state = match(4, { map: 'house', length: 'normal', mode: 'revolver' });
+    toSeeking(state);
+    place(state, 1, 1, 2); place(state, 2, 4, 2); place(state, 3, 12, 2); place(state, 4, 1, 8);
+    return state;
+  }
+
+  it('goes through hiders and real objects to the wall, hurting every hider on the way', () => {
+    const state = armed();
+    const events = shoot(state, 1, 0); // through hider 2, the box at 10,2, hider 3, into the wall
+    expect(events[0]).toMatchObject({ kind: 'shot', hit: 'hider' });
+    expect((events[0] as { x2: number }).x2).toBeCloseTo(13 * TILE, 0);
+    expect(events.filter(e => e.kind === 'hit').map(e => (e as { seat: number }).seat)).toEqual([2, 3]);
+    expect([player(state, 2)!.hp, player(state, 3)!.hp]).toEqual([70, 70]);
+    expect(state.round!.seekerHealth).toBe(100); // it found someone: not a miss
+  });
+
+  it('has six shots, finds a hider in four hits, and a miss through objects costs 7.5', () => {
+    const state = armed();
+    expect(state.round!.ammo).toBe(6);
+    for (let i = 0; i < 4; i++) { shoot(state, 1, 0); run(state, 0.7); }
+    expect(player(state, 2)!.found).toBe(true);
+    expect(player(state, 3)!.found).toBe(true);
+    // Now nothing but the box on that line.
+    shoot(state, 1, 0);
+    expect(state.round!.seekerHealth).toBe(92.5);
+  });
+});
+
+describe('infection extras', () => {
+  const settings = (missDamage: number): Settings => ({ map: 'house', length: 'normal', mode: 'infection', missDamage });
+
+  it('a host-set miss damage costs each seeker health; at 0 they cannot shoot', () => {
+    const state = match(3, settings(20));
+    toSeeking(state);
+    place(state, 1, 5, 2); place(state, 2, 1, 8); place(state, 3, 12, 8);
+    for (let i = 0; i < 4; i++) { shoot(state, 1, 0); run(state, 0.3); }
+    expect(state.seekerHp[1]).toBe(20);
+    const events = shoot(state, 1, 0);
+    expect(state.seekerHp[1]).toBe(0);
+    expect(events.at(-1)).toMatchObject({ kind: 'phase', result: 'noAmmo' }); // the only seeker can no longer shoot
+  });
+
+  it('without miss damage, misses cost nothing', () => {
+    const state = match(3, settings(0));
+    toSeeking(state);
+    place(state, 1, 5, 2);
+    shoot(state, 1, 0);
+    expect(state.seekerHp[1]).toBeUndefined();
+    expect(state.phase).toBe('seeking');
+  });
+
+  it('the last two hiders move twice as fast and switch disguise without a cooldown', () => {
+    const state = match(4, settings(0));
+    toSeeking(state);
+    const h = player(state, 3)!;
+    expect(speedOf(state, h)).toBe(140);
+    place(state, 1, 5, 2); place(state, 2, 7, 2);
+    shoot(state, 1, 0); // finds 2: two hiders left
+    expect(speedOf(state, h)).toBe(280);
+    expect(speedOf(state, player(state, 2)!)).toBe(150); // the new seeker is not boosted
+    place(state, 3, 10, 3);
+    expect(disguise(state, 3, 0)).toBe(true);
+    place(state, 3, 3, 6);
+    expect(disguise(state, 3, 1)).toBe(true); // no 5 s wait
+  });
+});
+
+describe('chaos mode', () => {
+  it('starts a random event 20 s into seeking, then another every 25-40 s', () => {
+    const state = match(3, { map: 'house', length: 'long', mode: 'chaos' });
+    toSeeking(state);
+    expect(run(state, 19.5).some(e => e.kind === 'chaos')).toBe(false);
+    const first = run(state, 1).filter(e => e.kind === 'chaos');
+    expect(first).toHaveLength(1);
+    const later = run(state, 41).filter(e => e.kind === 'chaos');
+    expect(later).toHaveLength(1);
+    const kinds = new Set<string>();
+    for (let i = 0; i < 12; i++) for (const e of run(state, 41)) if (e.kind === 'chaos') kinds.add(e.event);
+    expect(kinds.size).toBeGreaterThanOrEqual(3);
+  });
+
+  it('applies each event', () => {
+    const state = match(3, { map: 'house', length: 'long', mode: 'chaos' });
+    toSeeking(state);
+    const force = (kind: ChaosKind) => startChaos(state, kind);
+    const whistles = force('whistles');
+    expect(whistles.filter(e => e.kind === 'whistle').map(e => (e as { seat: number }).seat).sort()).toEqual([2, 3]);
+    force('sprint');
+    expect(speedOf(state, player(state, 2)!)).toBeCloseTo(140 * 1.6);
+    run(state, 15.1);
+    expect(speedOf(state, player(state, 2)!)).toBe(140);
+    force('freeShots');
+    place(state, 1, 5, 2);
+    shoot(state, 1, 0);
+    expect(state.round!.seekerHealth).toBe(100);
+    force('blackout');
+    expect(state.chaos.kind).toBe('blackout');
+    const before = [player(state, 2)!.disguise, player(state, 3)!.disguise];
+    for (let i = 0; i < 6; i++) force('shuffle');
+    expect([player(state, 2)!.disguise, player(state, 3)!.disguise]).not.toEqual(before);
   });
 });

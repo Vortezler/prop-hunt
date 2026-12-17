@@ -32,8 +32,9 @@ test('three tabs play a full Rotate match: found, survive, and health rounds', a
   await a.click('#setup-start');
   for (const page of [a, b, c]) await waitPhase(page, 'hiding');
 
-  // Round 1 (House): Ana seeks and finds both hiders.
-  expect(await host(a, `window.propHunt.host.state.round.map`)).toBe('house');
+  // Rotate: each round on a different map, in a shuffled order.
+  const maps = [await host<string>(a, `window.propHunt.host.state.round.map`)];
+  // Round 1: Ana seeks and finds both hiders.
   await host(a, skipTimer);
   await waitPhase(b, 'seeking');
   const found = await host<number>(a, `(async () => {
@@ -52,10 +53,10 @@ test('three tabs play a full Rotate match: found, survive, and health rounds', a
   await waitPhase(c, 'roundEnd');
   await expect(b.locator('.banner')).toContainText('found everyone');
 
-  // Round 2 (School): Ben seeks, time runs out, hiders survive.
+  // Round 2: Ben seeks, time runs out, hiders survive.
   await host(a, skipTimer);
   await waitPhase(b, 'hiding');
-  expect(await host(a, `window.propHunt.host.state.round.map`)).toBe('school');
+  maps.push(await host<string>(a, `window.propHunt.host.state.round.map`));
   expect(await host(a, `window.propHunt.host.state.round.seekerSeat`)).toBe(2);
   // The seeker sees the whole bare map while hiders hide: zoomed out, no players drawn.
   await expect(b.locator('.map-preview')).toBeVisible();
@@ -73,17 +74,18 @@ test('three tabs play a full Rotate match: found, survive, and health rounds', a
   await expect.poll(() => b.evaluate(`${scene}.cameras.main.zoom < ${scene}.baseZoom * 0.9`)).toBe(true);
   await expect(b.locator('.hud-hint')).toContainText('Outlined in red');
 
-  // Round 3 (Warehouse): Cy seeks and loses all health on real objects.
+  // Round 3: Cy seeks and loses all health on real objects.
   await host(a, skipTimer);
   await waitPhase(c, 'hiding');
-  expect(await host(a, `window.propHunt.host.state.round.map`)).toBe('warehouse');
+  maps.push(await host<string>(a, `window.propHunt.host.state.round.map`));
+  expect(new Set(maps).size).toBe(3);
   await host(a, skipTimer);
   await waitPhase(c, 'seeking');
   await host(a, `(() => {
     const s = window.propHunt; const st = s.host.state; const seeker = st.players.find(p => p.seat === 3);
     const map = st.maps(st.round.map);
     const free = (x, y) => map.def.grid[y][x] !== '#' && !map.props.some(q => Math.floor(q.x / 32) === x && Math.floor(q.y / 32) === y);
-    const crate = map.props.find(p => p.type.id === 'crate' && free(Math.floor(p.x / 32) - 1, Math.floor(p.y / 32)));
+    const crate = map.props.find(p => p.type.w === 1 && p.type.h === 1 && free(Math.floor(p.x / 32) - 1, Math.floor(p.y / 32)));
     seeker.x = crate.x - 32; seeker.y = crate.y;
     for (const p of st.players) if (p.seat !== 3) { p.x = 50 * 32; p.y = 0; }
     st.round.seekerHealth = 5;
@@ -193,6 +195,46 @@ test('a hider drags themselves onto a tile and lands exactly on its centre', asy
   await b.keyboard.press('KeyQ');
   await expect.poll(() => host(a, `(() => { const p = window.propHunt.host.state.players.find(p => p.seat === 2); return [p.x, p.y]; })()`))
     .toEqual([target.x, target.y]);
+  await context.close();
+});
+
+test('setup offers every mode and map; found players spectate the whole map with the host\'s extra info', async ({ browser }) => {
+  const context = await browser.newContext();
+  const room = 'pw-spec' + Date.now();
+  const [a, b, c] = [await context.newPage(), await context.newPage(), await context.newPage()];
+  await open(a, `host=1&room=${room}&name=Ana`);
+  await open(b, `room=${room}&name=Ben`);
+  await open(c, `room=${room}&name=Cy`);
+  await expect(a.locator('.roster li')).toHaveCount(3);
+  await expect(a.locator('#setup-mode option')).toHaveCount(6);
+  await expect(a.locator('#setup-map option')).toHaveCount(14); // 13 maps and Rotate
+  await expect(a.locator('#setup-miss')).toBeHidden();
+  await a.selectOption('#setup-mode', 'infection');
+  await expect(a.locator('#setup-miss')).toBeVisible();
+  await a.selectOption('#setup-mode', 'classic');
+  await a.check('#setup-spectators');
+  await a.selectOption('#setup-map', 'hotel');
+  await a.selectOption('#setup-length', 'short');
+  await a.click('#setup-start');
+  await waitPhase(b, 'hiding');
+  expect(await host(a, `window.propHunt.host.state.round.map`)).toBe('hotel');
+  await host(a, skipTimer);
+  await waitPhase(b, 'seeking');
+  // Ana finds Ben; Ben now spectates.
+  await host(a, `(() => {
+    const s = window.propHunt; const st = s.host.state;
+    const ana = st.players.find(p => p.seat === 1), ben = st.players.find(p => p.seat === 2);
+    ana.x = ben.x - 60; ana.y = ben.y;
+    s.sendAction({ t: 'shoot', aim: 0, id: 1 });
+  })()`);
+  const scene = `window.propHunt.game.scene.getScene('Match')`;
+  await b.bringToFront();
+  await expect.poll(() => b.evaluate(`${scene}.mode`)).toBe('overview');
+  await expect.poll(() => b.evaluate(`${scene}.revealed`)).toEqual([3]); // Cy, outlined for the spectator
+  await expect(b.locator('.hud-health')).toContainText('Ana: Health 100');
+  await expect(b.locator('.hud-hint')).toContainText('outlined in yellow');
+  // Cy, still hiding, sees no such thing.
+  expect(await c.evaluate(`${scene}.revealed`)).toEqual([]);
   await context.close();
 });
 

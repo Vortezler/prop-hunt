@@ -6,7 +6,7 @@ import type {
   GameEvent, HostMessage, InputState, MapId, RosterEntry, Settings, SnapPlayer, SnapRound, WireEvent,
 } from '../shared/types';
 import {
-  canMove, centerOnTile, createMatch, currentMap, disguise, player, reload, setConnected, setInput, shoot, speedOf, startMatch, step, stepBody, turning,
+  canFire, canMove, centerOnTile, chaosActive, createMatch, currentMap, disguise, modeOf, player, speedBoost, usesHiderHealth, reload, setConnected, setInput, shoot, speedOf, startMatch, step, stepBody, turning,
   type MapResolver, type MatchState,
 } from './world';
 
@@ -166,7 +166,7 @@ export class HostSim {
         const map = currentMap(this.state);
         const input = ack.queue.shift()!;
         ack.seq = ack.seqs.shift()!;
-        if (p && map && canMove(this.state, p)) [p.x, p.y] = stepBody(map, p.x, p.y, input, speedOf(p), dt);
+        if (p && map && canMove(this.state, p)) [p.x, p.y] = stepBody(map, p.x, p.y, input, speedOf(this.state, p), dt);
       }
       const input = ack.queue.shift();
       if (input) { ack.seq = ack.seqs.shift()!; setInput(this.state, seat, input); }
@@ -231,10 +231,14 @@ export class HostSim {
     return {
       i: r?.index ?? 0, m: this.mapId(), p: s.phase,
       left: r ? Math.max(0, Math.ceil(r.endsAt - s.now)) : lengths.hide * 1000,
-      hp: r?.seekerHealth ?? 0, ammo: r?.ammo ?? 0,
+      hp: Math.ceil(r?.seekerHealth ?? 0), ammo: r?.ammo ?? 0,
       rl: r && r.reloadingUntil > 0 ? Math.max(0, Math.ceil(r.reloadingUntil - s.now)) : 0,
       res: r?.result ?? null, seeker: r?.seekerSeat ?? 0, total: s.order.length,
       ...(this.settings.mode === 'infection' ? { inf: 1 as const } : {}),
+      ...(this.settings.spectatorInfo ? { si: 1 as const } : {}),
+      ...(this.settings.mode === 'knife' ? { kn: r?.knife ?? 0 } : {}),
+      ...(modeOf(s) !== 'classic' ? { mo: modeOf(s) } : {}),
+      ...(s.chaos.kind && chaosActive(s, s.chaos.kind) ? { cx: s.chaos.kind, cl: Math.ceil(s.chaos.until - s.now) } : {}),
     };
   }
 
@@ -256,7 +260,11 @@ export class HostSim {
       if (this.settings.mode === 'infection' && p.role === 'seeker') {
         sp.am = this.state.ammoLeft[p.seat] ?? 0;
         if (turning(this.state, p.seat)) sp.tu = 1;
+        if (this.settings.missDamage) sp.hl = canFire(this.state, p.seat) ? this.state.seekerHp[p.seat] ?? 100 : 0;
       }
+      if (usesHiderHealth(this.state) && p.role === 'hider') sp.hp = p.hp;
+      const boost = speedBoost(this.state, p);
+      if (boost !== 1 && cooldownFor(p.seat)) sp.sp = boost;
       return sp;
     });
   }

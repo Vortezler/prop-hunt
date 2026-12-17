@@ -1,8 +1,9 @@
 // DOM overlay: setup screen, in-match HUD, scoreboard, results. Player names
 // are untrusted and only ever set with textContent.
-import { MAG_SIZE, MIN_PLAYERS, SEEKER_HEALTH } from '../shared/constants';
-import type { GameMode, MapChoice, RosterEntry, RoundLength, RoundResult, Settings } from '../shared/types';
+import { HIDER_HEALTH, KNIFE_DURABILITY, MIN_PLAYERS, MISS_DAMAGE_CHOICES, SEEKER_HEALTH } from '../shared/constants';
+import type { ChaosKind, GameMode, MapChoice, RosterEntry, RoundLength, RoundResult, Settings } from '../shared/types';
 import type { GameClient } from './client';
+import { MAP_DEFS } from '../maps/index';
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = ''): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
@@ -11,7 +12,15 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text 
   return node;
 }
 
-const MAP_LABELS: Record<MapChoice, string> = { house: 'House', school: 'School', warehouse: 'Warehouse', rotate: 'Rotate' };
+/** Setup menu: every map with its size, smallest first, then Rotate. */
+function mapOptions(): [MapChoice, string][] {
+  const size = (a: number) => a < 900 ? 'small' : a < 1500 ? 'medium' : a < 2400 ? 'large' : 'huge';
+  const defs = [...MAP_DEFS].sort((a, b) => a.grid.length * a.grid[0].length - b.grid.length * b.grid[0].length);
+  return [
+    ...defs.map(d => [d.id, `${d.name} (${size(d.grid.length * d.grid[0].length)}, ${d.grid[0].length}×${d.grid.length})`] as [MapChoice, string]),
+    ['rotate', 'Rotate (a different map each round)'],
+  ];
+}
 const LENGTH_LABELS: Record<RoundLength, string> = {
   short: 'Short (20 s hide, 2 min seek)', normal: 'Normal (30 s hide, 3 min seek)', long: 'Long (45 s hide, 5 min seek)',
 };
@@ -19,13 +28,33 @@ const RESULT_TEXT: Record<Exclude<RoundResult, null>, string> = {
   allFound: 'The seeker found everyone!', timer: 'Time is up. Hiders win!', health: 'The seeker ran out of health. Hiders win!',
   seekerLeft: 'The seeker left. Round over.', hidersLeft: 'No hiders left. Round over.',
   lastHider: 'Last hider standing wins!', noAmmo: 'The seekers ran out of bullets. Hiders win!',
+  knifeBroke: 'The seeker\'s knife broke. Hiders win!',
 };
 const MODE_LABELS: Record<GameMode, string> = {
   classic: 'Classic', infection: 'Infection (found hiders join the seekers)',
+  knife: 'Knife (the seeker stabs up close; the knife can break)',
+  health: 'Health (hiders take 5 hits to find)',
+  revolver: 'Revolver (shots go through everything, 1.5x damage)',
+  chaos: 'Chaos (random events: blackouts, sprints, shuffles…)',
+};
+export const CHAOS_TEXT: Record<ChaosKind, [string, string]> = {
+  blackout: ['Blackout', 'The lights are out: the seeker only sees along their flashlight.'],
+  whistles: ['Whistle storm', 'Every hider just whistled!'],
+  sprint: ['Sprint', 'Hiders run faster for a while.'],
+  shuffle: ['Shuffle', 'Every hider turned into a random object!'],
+  freeShots: ['Free shots', 'Misses cost the seeker nothing, and the gun fires twice as fast.'],
 };
 const setupNote = (mode: GameMode) => mode === 'infection'
   ? 'Everyone takes one turn as the first seeker. Found hiders become seekers; each seeker has 20 bullets. The last hider standing wins.'
-  : 'Everyone takes one turn as the seeker, in seat order.';
+  : mode === 'knife'
+    ? `Everyone takes one turn as the seeker. The seeker has a knife: each stab into a real object chips it, and after ${KNIFE_DURABILITY} the knife breaks and the seeker loses.`
+    : mode === 'health'
+      ? `Everyone takes one turn as the seeker. Hiders have ${HIDER_HEALTH} health and each hit does 20, so it takes 5 hits to find someone.`
+      : mode === 'revolver'
+        ? 'Everyone takes one turn as the seeker. The revolver (6 shots) goes through every object and hider until a wall; hits do 30 of a hider\'s 100 health, misses cost 7.5.'
+        : mode === 'chaos'
+          ? 'Everyone takes one turn as the seeker. Every 25-40 s something random happens: blackouts, sprints, disguise shuffles, whistle storms, free shots.'
+          : 'Everyone takes one turn as the seeker, in seat order.';
 
 export function formatTime(ms: number) {
   const s = Math.ceil(ms / 1000);
@@ -72,7 +101,9 @@ export class Overlay {
     seeker.append(this.parts.health, bar, this.parts.ammo);
     this.parts.seeker = seeker;
     this.parts.hint = el('p', 'hud-hint');
-    this.hud.append(top, seeker, this.parts.hint);
+    this.parts.chaos = el('div', 'hud-chaos');
+    this.parts.chaos.hidden = true;
+    this.hud.append(top, this.parts.chaos, seeker, this.parts.hint);
     this.scoreboard = el('div', 'scoreboard');
     this.scoreboard.hidden = true;
     this.blackout = el('div', 'map-preview');
@@ -125,8 +156,8 @@ export class Overlay {
       const map = el('select');
       map.id = 'setup-map';
       mapLabel.htmlFor = map.id;
-      for (const id of ['house', 'school', 'warehouse', 'rotate'] as MapChoice[]) {
-        const option = el('option', '', MAP_LABELS[id]);
+      for (const [id, label] of mapOptions()) {
+        const option = el('option', '', label);
         option.value = id;
         map.append(option);
       }
@@ -145,7 +176,7 @@ export class Overlay {
       const mode = el('select');
       mode.id = 'setup-mode';
       modeLabel.htmlFor = mode.id;
-      for (const id of ['classic', 'infection'] as GameMode[]) {
+      for (const id of ['classic', 'infection', 'knife', 'health', 'revolver', 'chaos'] as GameMode[]) {
         const option = el('option', '', MODE_LABELS[id]);
         option.value = id;
         mode.append(option);
@@ -164,7 +195,35 @@ export class Overlay {
         ? el('p', 'hint', 'Solo match: computer players take the other seats.')
         : el('p', 'hint warn', 'You are the host: keep this tab open and visible until the match ends.');
       form.append(modeLabel, mode, mapLabel, map, lenLabel, length, start);
-      start.onclick = () => opts.onStart?.({ map: map.value as MapChoice, length: length.value as RoundLength, mode: mode.value as GameMode });
+      const spectate = el('input');
+      spectate.type = 'checkbox';
+      spectate.id = 'setup-spectators';
+      spectate.checked = !!opts.settings.spectatorInfo;
+      const spectateLabel = el('label', 'check', 'Found players see the remaining hiders and the seeker\'s status');
+      spectateLabel.htmlFor = spectate.id;
+      const spectateRow = el('div', 'check-row');
+      spectateRow.append(spectate, spectateLabel);
+      form.insertBefore(spectateRow, start);
+      // Infection only: what a miss costs each seeker.
+      const missLabel = el('label', '', 'Missed shot damage (Infection)');
+      const miss = el('select');
+      miss.id = 'setup-miss';
+      missLabel.htmlFor = miss.id;
+      for (const n of MISS_DAMAGE_CHOICES) {
+        const option = el('option', '', n ? `${n} of 100 health` : 'None (only bullets run out)');
+        option.value = String(n);
+        miss.append(option);
+      }
+      miss.value = String(opts.settings.missDamage ?? 0);
+      form.insertBefore(missLabel, spectateRow);
+      form.insertBefore(miss, spectateRow);
+      const showMiss = () => { missLabel.hidden = miss.hidden = mode.value !== 'infection'; };
+      showMiss();
+      mode.addEventListener('change', showMiss);
+      start.onclick = () => opts.onStart?.({
+        map: map.value as MapChoice, length: length.value as RoundLength, mode: mode.value as GameMode,
+        spectatorInfo: spectate.checked, missDamage: Number(miss.value),
+      });
       panel.append(form, note, warn);
     } else {
       panel.append(el('p', 'hint', opts.message ?? 'Waiting for the host to choose a map and start.'));
@@ -218,14 +277,32 @@ export class Overlay {
     const hiders = [...client.players.values()].filter(p => !p.r && p.c && !p.f).length;
     setText(this.parts.hiders, `Hiders left: ${hiders}`);
     this.parts.relay.hidden = !client.relayed;
-    this.parts.seeker.hidden = !seeker || (phase !== 'seeking' && phase !== 'hiding');
-    if (seeker) {
-      // Infection has no health: real objects only waste a bullet.
-      this.parts.health.hidden = !!r.inf;
-      this.parts.healthBar.parentElement!.hidden = !!r.inf;
-      setText(this.parts.health, `Health ${r.hp}`);
-      this.parts.healthBar.style.width = `${(r.hp / SEEKER_HEALTH) * 100}%`;
-      setText(this.parts.ammo, r.inf ? client.ammoText() : r.rl > 0 ? 'Reloading…' : `Ammo ${r.ammo} / ${MAG_SIZE}`);
+    // Spectators may watch the seeker's status if the host allowed it.
+    const watching = !seeker && opts.spectating && !!r.si && phase === 'seeking';
+    const me = client.me();
+    const hurtable = !seeker && !opts.spectating && me?.hp !== undefined; // Health and Revolver: your own health
+    this.parts.seeker.hidden = !(seeker || watching || hurtable) || (phase !== 'seeking' && phase !== 'hiding');
+    // Chaos: the running event and its time left.
+    this.parts.chaos.hidden = !r.cx || phase !== 'seeking';
+    if (r.cx) setText(this.parts.chaos, `Chaos: ${CHAOS_TEXT[r.cx][0]} · ${Math.ceil((r.cl ?? 0) / 1000)} s`);
+    if (hurtable) {
+      this.parts.health.hidden = false;
+      this.parts.healthBar.parentElement!.hidden = false;
+      this.parts.ammo.hidden = true;
+      setText(this.parts.health, `Your health ${me!.hp}`);
+      this.parts.healthBar.style.width = `${(me!.hp! / HIDER_HEALTH) * 100}%`;
+    } else if (seeker || watching) {
+      // Infection has no health: real objects only waste a bullet. Knife mode shows the knife instead.
+      const knife = r.kn !== undefined;
+      const infectionHealth = !!r.inf && me?.hl !== undefined; // Infection with miss damage
+      this.parts.health.hidden = !!r.inf && !infectionHealth;
+      this.parts.healthBar.parentElement!.hidden = !!r.inf && !infectionHealth;
+      const hp = infectionHealth ? me!.hl! : r.hp;
+      const who = watching ? `${client.names[r.seeker] ?? 'Seeker'}: ` : '';
+      setText(this.parts.health, knife ? `${who}Knife ${r.kn} / ${KNIFE_DURABILITY}` : `${who}Health ${hp}`);
+      this.parts.healthBar.style.width = `${(knife ? r.kn! / KNIFE_DURABILITY : hp / SEEKER_HEALTH) * 100}%`;
+      this.parts.ammo.hidden = knife;
+      setText(this.parts.ammo, r.inf ? client.ammoText() : r.rl > 0 ? 'Reloading…' : `Ammo ${r.ammo} / ${client.magSize}`);
     }
     setText(this.parts.hint, opts.hint);
     this.parts.hint.hidden = !opts.hint;
@@ -330,7 +407,7 @@ export class Overlay {
     panel.setAttribute('aria-labelledby', 'landing-title');
     const title = el('h1', '', 'Prop Hunt');
     title.id = 'landing-title';
-    const intro = el('p', '', 'Hiders disguise themselves as objects. The seeker has one pistol, and every shot that hits a real object costs health.');
+    const intro = el('p', '', 'Hiders disguise themselves as objects. The seeker hunts them with a pistol (or a knife), and every hit on a real object costs.');
     const solo = el('h2', '', 'Play solo');
     const settings = el('div', 'settings');
     const nameLabel = el('label', '', 'Your name');

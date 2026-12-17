@@ -2,10 +2,11 @@
 // Run: npm run check:maps
 import { MAP_DEFS } from '../src/maps/index';
 import { PROPS } from '../src/maps/props';
-import { MAP_H, MAP_W, MAX_PLAYERS } from '../src/shared/constants';
+import { MAX_PLAYERS } from '../src/shared/constants';
 import type { MapDef } from '../src/maps/types';
 
-const MIN_PROPS = 110;
+const PROPS_PER_TILE = 0.09; // props needed per tile of map area (a 40 x 30 map needs 108)
+const MIN_SIZE = [28, 20];
 const MIN_TYPES = 12;
 const MIN_COPIES = 4;
 
@@ -13,7 +14,10 @@ export function checkMap(def: MapDef): string[] {
   const errors: string[] = [];
   const err = (m: string) => errors.push(`${def.id}: ${m}`);
   const { grid } = def;
-  if (grid.length !== MAP_H || grid.some(r => r.length !== MAP_W)) err(`grid must be ${MAP_W}x${MAP_H}`);
+  const MAP_H = grid.length, MAP_W = grid[0]?.length ?? 0;
+  if (grid.some(r => r.length !== MAP_W)) err('grid rows differ in length');
+  if (MAP_W < MIN_SIZE[0] || MAP_H < MIN_SIZE[1]) err(`grid ${MAP_W}x${MAP_H} is smaller than ${MIN_SIZE.join('x')}`);
+  const MIN_PROPS = Math.round(PROPS_PER_TILE * MAP_W * MAP_H);
   const wall = (x: number, y: number) => x < 0 || y < 0 || x >= MAP_W || y >= MAP_H || grid[y][x] === '#';
   for (let x = 0; x < MAP_W; x++) if (!wall(x, 0) || !wall(x, MAP_H - 1)) err(`border open at column ${x}`);
   for (let y = 0; y < MAP_H; y++) if (!wall(0, y) || !wall(MAP_W - 1, y)) err(`border open at row ${y}`);
@@ -85,12 +89,12 @@ export function checkMap(def: MapDef): string[] {
 const all = MAP_DEFS.flatMap(def => {
   const errors = checkMap(def);
   const types = new Set(def.props.filter(([id]) => PROPS.get(id)?.disguisable).map(([id]) => id));
-  console.log(`${def.id}: ${def.props.length} props, ${types.size} copyable types`);
+  console.log(`${def.id}: ${def.grid[0].length}x${def.grid.length}, ${def.props.length} props, ${types.size} copyable types`);
   return errors;
 });
 if (all.length) {
-  for (const e of all.slice(0, 60)) console.error('  ' + e);
-  if (all.length > 60) console.error(`  ...and ${all.length - 60} more`);
+  for (const e of all.slice(0, Number(process.env.MAX_ERRORS ?? 60))) console.error('  ' + e);
+  if (all.length > Number(process.env.MAX_ERRORS ?? 60)) console.error(`  ...and ${all.length - Number(process.env.MAX_ERRORS ?? 60)} more`);
   process.exit(1);
 }
 console.log('All maps OK.');

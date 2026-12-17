@@ -1,8 +1,8 @@
 // Client-side view of a match: own-movement prediction with reconciliation,
 // interpolation of everyone else, and event de-duplication. No Phaser here.
-import { FIRE_DELAY, INFECTION_AMMO, INTERP_DELAY_MS, MAG_SIZE, RELAY_INTERP_DELAY_MS, TICK_HZ } from '../shared/constants';
+import { FIRE_DELAY, INFECTION_AMMO, KNIFE_DELAY, KNIFE_DURABILITY, REVOLVER_DELAY, REVOLVER_MAG, INTERP_DELAY_MS, MAG_SIZE, RELAY_INTERP_DELAY_MS, TICK_HZ } from '../shared/constants';
 import type {
-  HostMessage, InputState, MapId, Phase, Settings, SnapPlayer, SnapRound, WireEvent,
+  GameMode, HostMessage, InputState, MapId, Phase, Settings, SnapPlayer, SnapRound, WireEvent,
 } from '../shared/types';
 import { getMap } from '../maps/index';
 import { HIDER_SPEED, SEEKER_SPEED } from '../shared/constants';
@@ -67,6 +67,9 @@ export class GameClient {
   /** Seeker right now: in Infection, found hiders become seekers mid-round. */
   isSeeker() { const me = this.me(); return me ? me.r === 1 : this.round?.seeker === this.seat; }
   get infection() { return !!this.round?.inf; }
+  get knife() { return this.round?.kn !== undefined; }
+  get mode(): GameMode { return this.round?.mo ?? 'classic'; }
+  get magSize() { return this.mode === 'revolver' ? REVOLVER_MAG : MAG_SIZE; }
 
   canMove(): boolean {
     const me = this.me();
@@ -151,7 +154,7 @@ export class GameClient {
     this.x = x; this.y = y;
   }
 
-  private speed() { return this.isSeeker() ? SEEKER_SPEED : HIDER_SPEED; }
+  private speed() { return (this.isSeeker() ? SEEKER_SPEED : HIDER_SPEED) * (this.me()?.sp ?? 1); }
 
   /** One fixed 30 Hz input tick: predict and return the packet to send. */
   inputTick(input: InputState) {
@@ -210,7 +213,11 @@ export class GameClient {
   canShoot(now: number) {
     const r = this.round;
     const me = this.me();
-    if (!r || this.phase !== 'seeking' || !this.isSeeker() || now - this.lastShotAt < FIRE_DELAY * 1000) return false;
+    if (!r || this.phase !== 'seeking' || !this.isSeeker()) return false;
+    const delay = r.kn !== undefined ? KNIFE_DELAY : this.mode === 'revolver' ? REVOLVER_DELAY : FIRE_DELAY;
+    if (now - this.lastShotAt < delay * (r.cx === 'freeShots' ? 0.5 : 1) * 1000) return false;
+    if (r.kn !== undefined) return r.kn > 0;
+    if (me?.hl === 0) return false; // Infection: out of health
     return r.inf ? !!me && !me.tu && (me.am ?? 0) > 0 : r.ammo > 0 && r.rl <= 0;
   }
 
@@ -218,18 +225,20 @@ export class GameClient {
   noteShot(now: number) {
     this.lastShotAt = now;
     const me = this.me();
+    if (this.round?.kn !== undefined) return; // a stab uses no ammo; durability comes from the host
     if (this.round?.inf) { if (me && me.am) me.am--; }
     else if (this.round) {
       this.round.ammo = Math.max(0, this.round.ammo - 1);
-      if (this.round.ammo === 0) this.round.rl = 1500;
+      if (this.round.ammo === 0) this.round.rl = this.mode === 'revolver' ? 2000 : 1500;
     }
   }
 
   ammoText() {
     const r = this.round;
     if (!r) return '';
+    if (r.kn !== undefined) return `Knife ${r.kn} / ${KNIFE_DURABILITY}`;
     if (r.inf) { const left = this.me()?.am ?? 0; return left > 0 ? `Bullets ${left} / ${INFECTION_AMMO}` : 'Out of bullets'; }
-    return r.rl > 0 ? 'Reloading…' : `${r.ammo} / ${MAG_SIZE}`;
+    return r.rl > 0 ? 'Reloading…' : `${r.ammo} / ${this.magSize}`;
   }
 
   drainEvents() { const e = this.events; this.events = []; return e; }

@@ -6,10 +6,12 @@ A 2D top-down Prop Hunt for 2–6 players, played from a [Game Hub](https://kumo
 
 ## How a match works
 
-- Everyone takes one turn as the seeker, in seat order. The host picks a mode (Classic or Infection), a map (or Rotate) and a round length on the setup screen.
+- Everyone takes one turn as the seeker, in seat order. The host picks a mode (Classic, Infection, Knife, Health, Revolver or Chaos), a map (one of 13, or Rotate for a different map each round) and a round length on the setup screen.
 - **Hiding** (20/30/45 s): the seeker cannot move and sees the whole map zoomed out, with only the real objects (no players), to learn what belongs where. Hiders walk up to any object on the map (small things, or big furniture like beds, sofas and shelving) and copy it. They can keep changing disguise until hiding ends.
 - **Seeking** (2/3/5 min): hiders can still move and change disguise, but after each change they must wait 5 seconds before the next (changes while hiding are free). Every 60 seconds each hider whistles, a few seconds apart, and the sound comes from where they are.
 - The seeker starts with 100 health and a 17-round magazine. Hitting a real object costs 5 health; hitting a wall is free. A hit on a hider finds them, and found hiders spectate.
+- Spectators see the whole map at once. If the host ticks **Spectators see the hiders** on the setup screen, spectators also see the remaining hiders outlined in yellow, and the seeker's health and ammo.
+- Sounds also show on screen: when a hider whistles or someone else fires, an arrow at the edge of your view points to where it came from, with a ring at the spot.
 - The round ends when every hider is found, the timer runs out, or the seeker's health reaches 0. If any hiders are left, everyone's view zooms out to the whole map and the remaining hiders are outlined in red, with their name and the object they were.
 - Points: 1 per hider found and 2 more for finding everyone; 2 to each hider still hidden when time runs out or the seeker's health reaches 0. Highest total after the last round wins.
 
@@ -21,6 +23,15 @@ Pick **Infection** as the mode on the setup screen. Everything above applies, ex
 - Every seeker, the first one included, gets 20 bullets for the whole round. There is no reloading and no health: a shot at a real object just wastes a bullet. A seeker who is out of bullets can still walk around but cannot shoot.
 - The round ends when one hider is left (that hider wins), when every seeker is out of bullets, or when time runs out. With only one hider in the round, finding them ends it.
 - Points: 1 per hider found (to whoever found them), 3 to the last hider standing, 2 to each hider still hidden when time or bullets run out.
+- The host can set **Missed shot damage** (none, 5, 10 or 20). Then each seeker has 100 health, a shot into a real object costs that much, and a seeker at 0 cannot shoot any more.
+- When only 2 hiders are left, they move twice as fast and can change disguise with no cooldown.
+
+### Other modes
+
+- **Knife**: the seeker has a knife instead of a gun. It reaches about one tile. Each stab into a real object chips it, and after 12 chips it breaks and the hiders win the round. Misses cost no health.
+- **Health**: hiders have 100 health and each hit does 20, so it takes 5 hits to find someone. Otherwise as Classic.
+- **Revolver**: 6 shots, a 2-second reload and a slower rate of fire, but each bullet goes through every object and every hider in its path until it hits a wall. Hits do 30 (1.5x) of a hider's 100 health. A shot that hits no hider but goes through real objects costs 7.5 health.
+- **Chaos**: Classic plus a random event every 25-40 seconds, starting 20 seconds into seeking: *Blackout* (20 s: the seeker only sees along a flashlight cone where they aim, hiders see a small circle around themselves), *Whistle storm* (every hider whistles at once), *Sprint* (15 s: hiders move 1.6x faster), *Shuffle* (every hider turns into a random object) and *Free shots* (12 s: misses cost nothing and the gun fires twice as fast).
 
 ## Controls
 
@@ -87,7 +98,7 @@ Playwright uses Microsoft Edge on Windows (`PROP_HUNT_BROWSER_CHANNEL` overrides
 ## Project layout
 
 - `src/sim/` — rules and host authority (no rendering or networking)
-- `src/maps/` — the three maps and the prop catalog
+- `src/maps/` — the 13 maps, the map builder and the prop catalog
 - `src/game/` — Phaser scenes, client prediction, HUD, input and sound
 - `src/net/` — WebRTC links, the Game Hub bridge, solo play, and the local test transport
 - `src/bots/` — computer players and tile navigation

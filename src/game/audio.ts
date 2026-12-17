@@ -89,6 +89,25 @@ export function playShot(listener: Listener | null, x: number, y: number) {
   thump.start(now); thump.stop(now + 0.13);
 }
 
+/** A short blade swish: Knife mode. */
+export function playStab(listener: Listener | null, x: number, y: number) {
+  const s = spatial(listener, x, y);
+  if (!s || !ctx || !noise) return;
+  const { gain, volume, now } = s;
+  const src = ctx.createBufferSource();
+  src.buffer = noise;
+  const filter = ctx.createBiquadFilter();
+  filter.type = 'bandpass';
+  filter.Q.value = 2;
+  filter.frequency.setValueAtTime(1800, now);
+  filter.frequency.exponentialRampToValueAtTime(5200, now + 0.12);
+  gain.gain.setValueAtTime(0.0001, now);
+  gain.gain.exponentialRampToValueAtTime(0.45 * volume, now + 0.04);
+  gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+  src.connect(filter).connect(gain);
+  src.start(now); src.stop(now + 0.18);
+}
+
 export function playReload() {
   const s = spatial(null);
   if (!s || !ctx || !noise) return;

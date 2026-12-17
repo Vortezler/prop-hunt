@@ -15,11 +15,11 @@
 // It walks over and shoots the objects nearest to where it heard something, which
 // costs it health when it guesses wrong.
 import {
-  DISGUISE_RANGE, FIRE_DELAY, HIDER_SPEED, MAG_SIZE, SEEKER_SPEED, TILE, TICK_HZ,
+  DISGUISE_RANGE, FIRE_DELAY, HIDER_SPEED, KNIFE_DELAY, KNIFE_RANGE, REVOLVER_DELAY, TILE, TICK_HZ,
 } from '../shared/constants';
 import type { GameEvent, InputState, Player } from '../shared/types';
 import type { HostSim } from '../sim/host';
-import { castShot, currentMap, isInfection, propDistance, lineOfSight, player, turning, type CompiledMap, type PropInstance } from '../sim/world';
+import { canFire, castShot, chaosActive, currentMap, isInfection, isKnife, magSize, propDistance, speedOf, usesHiderHealth, lineOfSight, player, turning, type CompiledMap, type PropInstance } from '../sim/world';
 import { centerOf, navFor, pathTo, reach, tileOf, walkable, type Nav, type Tile } from './nav';
 
 export const BOT_NAMES = ['Pip', 'Moss', 'Juniper', 'Biscuit', 'Wren', 'Clove', 'Tuck', 'Nell'];
@@ -105,6 +105,13 @@ export class BotDriver {
         if (bot && this.rng() < 0.5) bot.roamAt = Math.min(bot.roamAt ?? Infinity, this.host.state.now + this.between([1500, 4000]));
       }
       if (ev.kind === 'found') for (const bot of this.bots) if (bot.target?.seat === ev.seat) bot.target = undefined;
+      // Health and Revolver: a bot that wounded something keeps after it.
+      if (ev.kind === 'hit') {
+        const bot = this.bots.find(b => b.seat === ev.by);
+        if (bot) bot.target = { seat: ev.seat, readyAt: this.host.state.now + SHOT_GAP_MS, shots: 0, until: this.host.state.now + 10000 };
+      }
+      // Chaos shuffle: every object changed at once; that tells a seeker nothing.
+      if (ev.kind === 'chaos' && ev.event === 'shuffle') for (const bot of this.bots) bot.seen.clear();
     }
   }
 
@@ -198,7 +205,7 @@ export class BotDriver {
     if (state.phase === 'hiding') {
       const left = round.endsAt - now;
       if (!bot.spot) this.chooseSpot(bot, me, map, nav, Math.max(3, Math.floor(((left / 1000 - 3) * HIDER_SPEED * 0.85) / TILE)));
-      this.input(bot, this.walk(bot, me, HIDER_SPEED, dt, 0));
+      this.input(bot, this.walk(bot, me, speedOf(this.host.state, me), dt, 0));
       if (!bot.walker.path.length) this.settle(bot, me);
       if (!bot.walker.path.length && bot.copyProp !== undefined && map.props[bot.copyProp].type.id !== me.disguise) {
         this.send(bot, { t: 'disguise', propIndex: bot.copyProp });
@@ -226,7 +233,7 @@ export class BotDriver {
     let input = still;
     if (bot.moving) {
       const close = seekerSeen && Math.hypot(seeker!.x - me.x, seeker!.y - me.y) <= 8 * TILE;
-      if (!close) input = this.walk(bot, me, HIDER_SPEED, dt, 0); // freeze while the seeker is close and in sight
+      if (!close) input = this.walk(bot, me, speedOf(this.host.state, me), dt, 0); // freeze while the seeker is close and in sight
       if (!bot.walker.path.length) { bot.moving = false; this.settle(bot, me); }
     }
     this.input(bot, input);
@@ -290,13 +297,18 @@ export class BotDriver {
     const round = state.round!;
     const now = state.now;
     const infection = isInfection(state);
-    const ammo = infection ? state.ammoLeft[me.seat] ?? 0 : round.ammo;
+    const ammo = infection ? (canFire(state, me.seat) ? state.ammoLeft[me.seat] ?? 0 : 0) : round.ammo;
+    const knife = isKnife(state);
+    // How close the bot must be to fire: arm's reach with a knife.
+    const reachOf = knife ? KNIFE_RANGE - 8 : SHOOT_RANGE;
+    const maxShots = usesHiderHealth(state) ? 6 : 3;
+    const dark = chaosActive(state, 'blackout');
     if (state.phase !== 'seeking' || turning(state, me.seat)) { this.input(bot, { up: false, down: false, left: false, right: false, aim: me.aim }); return; }
     if (infection && ammo <= 0) {
       // Out of bullets: nothing left to do but wander.
       bot.target = undefined; bot.investigate = undefined; bot.noises = [];
       if (!bot.walker.path.length) this.patrol(bot, me, nav);
-      this.input(bot, this.walk(bot, me, SEEKER_SPEED, dt, me.aim));
+      this.input(bot, this.walk(bot, me, speedOf(this.host.state, me), dt, me.aim));
       return;
     }
 
@@ -310,7 +322,13 @@ export class BotDriver {
       // Seeing an object turn into a different object gives a hider away too.
       const changed = !!last && last.d !== h.disguise;
       const dist = Math.hypot(h.x - me.x, h.y - me.y);
-      const visible = Math.abs(h.x - me.x) <= VIEW_X && Math.abs(h.y - me.y) <= VIEW_Y && lineOfSight(map, me.x, me.y, h.x, h.y);
+      let visible = Math.abs(h.x - me.x) <= VIEW_X && Math.abs(h.y - me.y) <= VIEW_Y && lineOfSight(map, me.x, me.y, h.x, h.y);
+      if (visible && dark) {
+        // Blackout: only what the flashlight (or the glow around the seeker) shows.
+        let off = Math.abs(Math.atan2(h.y - me.y, h.x - me.x) - me.aim) % (Math.PI * 2);
+        if (off > Math.PI) off = Math.PI * 2 - off;
+        visible = dist <= 2.8 * TILE || (dist <= 10 * TILE && off <= 0.45);
+      }
       if (visible && !bot.target && (moved || changed || !h.disguise || (dist <= NOTICE_RANGE && outOfPlace(map, navFor(map), h)))) {
         bot.target = { seat: h.seat, readyAt: now + this.between(REACTION_MS), shots: 0, until: now + 8000 };
         bot.investigate = undefined;
@@ -328,19 +346,20 @@ export class BotDriver {
     }
 
     // Reload when quiet.
-    if (!infection && round.ammo < 5 && round.reloadingUntil === 0 && !bot.target && round.ammo < MAG_SIZE) this.send(bot, { t: 'reload' });
+    if (!infection && !knife && round.ammo < Math.min(5, magSize(state)) && round.reloadingUntil === 0 && !bot.target
+      && round.ammo < magSize(state)) this.send(bot, { t: 'reload' });
 
     let aim = me.aim;
     let move: InputState | null = null;
     if (bot.target) {
       const h = player(state, bot.target.seat);
-      if (!h || h.found || !h.connected || now > bot.target.until || bot.target.shots >= 3) {
+      if (!h || h.found || !h.connected || h.role !== 'hider' || now > bot.target.until || bot.target.shots >= maxShots) {
         if (h && !h.found) bot.ignore.set(h.seat, now + 20000);
         bot.target = undefined;
       } else {
         const dist = Math.hypot(h.x - me.x, h.y - me.y);
         aim = Math.atan2(h.y - me.y, h.x - me.x);
-        if (dist <= SHOOT_RANGE && lineOfSight(map, me.x, me.y, h.x, h.y) && clearShot(map, me, h.x, h.y)) {
+        if (dist <= reachOf && lineOfSight(map, me.x, me.y, h.x, h.y) && clearShot(map, me, h.x, h.y)) {
           bot.walker.path = [];
           if (now >= bot.target.readyAt && this.fire(bot, round, now, aim + this.gauss() * AIM_ERROR)) {
             bot.target.shots++;
@@ -357,7 +376,7 @@ export class BotDriver {
       if (move) aim = move.aim;
     }
     if (!bot.target && !bot.investigate && !bot.walker.path.length) this.patrol(bot, me, nav);
-    const input = this.walk(bot, me, SEEKER_SPEED, dt, aim);
+    const input = this.walk(bot, me, speedOf(this.host.state, me), dt, aim);
     if (bot.walker.path.length && !bot.target && !(bot.investigate?.arrived)) {
       const [cx, cy] = centerOf(bot.walker.path[0]);
       input.aim = Math.atan2(cy - me.y, cx - me.x);
@@ -368,7 +387,8 @@ export class BotDriver {
   private fire(bot: Bot, round: NonNullable<HostSim['state']['round']>, now: number, aim: number) {
     const state = this.host.state;
     const empty = isInfection(state) ? (state.ammoLeft[bot.seat] ?? 0) <= 0 : round.reloadingUntil > 0 || round.ammo <= 0;
-    if (empty || now - bot.lastShotAt < Math.max(SHOT_GAP_MS, FIRE_DELAY * 1000)) return false;
+    const delay = isKnife(state) ? KNIFE_DELAY : state.settings.mode === 'revolver' ? REVOLVER_DELAY : FIRE_DELAY;
+    if (empty || now - bot.lastShotAt < Math.max(SHOT_GAP_MS, delay * 1000 + 20)) return false;
     bot.lastShotAt = now;
     this.send(bot, { t: 'shoot', aim, id: Math.floor(now) });
     return true;
@@ -405,10 +425,12 @@ export class BotDriver {
     if (!next || inv.budget <= 0) { bot.investigate = undefined; return null; }
     const aim = Math.atan2(next.y - me.y, next.x - me.x);
     const round = this.host.state.round!;
-    if (!lineOfSight(map, me.x, me.y, next.x, next.y) || !clearShot(map, me, next.x, next.y, next.prop)) {
+    // With a knife it must be within arm's reach as well as in view.
+    const tooFar = isKnife(this.host.state) && Math.hypot(next.x - me.x, next.y - me.y) > KNIFE_RANGE - 8;
+    if (tooFar || !lineOfSight(map, me.x, me.y, next.x, next.y) || !clearShot(map, me, next.x, next.y, next.prop)) {
       // Furniture in the way: step closer, and give up on this one after a while.
       next.blockedSince ??= now;
-      if (now - next.blockedSince > 4000) { bot.shotAt.add(next.key); return null; }
+      if (now - next.blockedSince > (tooFar ? 7000 : 4000)) { bot.shotAt.add(next.key); return null; }
       if (!bot.walker.path.length && now >= bot.repathAt) {
         bot.repathAt = now + 700;
         const goal = nearestWalkable(nav, tileOf(next.x, next.y));

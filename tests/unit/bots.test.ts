@@ -4,6 +4,7 @@ import { BotDriver, outOfPlace, seededRng } from '../../src/bots/bots';
 import { centerOf, navFor, pathTo, reach } from '../../src/bots/nav';
 import { HostSim } from '../../src/sim/host';
 import { TICK_HZ, TILE } from '../../src/shared/constants';
+import { MAP_IDS } from '../../src/shared/types';
 import type { MapId, RosterEntry, GameMode } from '../../src/shared/types';
 
 const link = { sendReliable() {}, sendState() {}, broadcastRelay() {}, isRelayed: () => false };
@@ -31,7 +32,7 @@ function match(map: MapId, bots: number, seed = 7, mode: GameMode = 'classic') {
 
 describe('bot navigation', () => {
   it('finds a path from every hider spawn to the seeker spawn on every map', () => {
-    for (const id of ['house', 'school', 'warehouse'] as MapId[]) {
+    for (const id of MAP_IDS) {
       const map = getMap(id);
       const nav = navFor(map);
       for (const spawn of map.def.hiderSpawns) {
@@ -43,7 +44,7 @@ describe('bot navigation', () => {
 });
 
 describe('hider bots', () => {
-  for (const id of ['house', 'school', 'warehouse'] as MapId[]) {
+  for (const id of MAP_IDS) {
     it(`pick a spot, copy a nearby object and blend in on ${id}`, () => {
       const m = match(id, 5); // seat 1 seeks, bots 2-5 hide
       m.step(30 * TICK_HZ - 5);
@@ -218,4 +219,19 @@ describe('infection bots', () => {
     for (const r of results) expect(['lastHider', 'timer', 'noAmmo', 'allFound']).toContain(r);
     expect(infectedFinds).toBeGreaterThan(0);
   });
+});
+
+describe('bots in the other modes', () => {
+  for (const mode of ['knife', 'health', 'revolver', 'chaos'] as GameMode[]) {
+    it(`a bot seeker finds hiders in ${mode} mode`, () => {
+      let found = 0;
+      for (const id of ['house', 'diner', 'office'] as MapId[]) {
+        const m = match(id, 5, 4, mode);
+        for (let i = 0; i < (30 + 185) * TICK_HZ && m.host.state.phase !== 'roundEnd'; i++) m.step();
+        expect(m.host.state.phase).toBe('roundEnd');
+        found += m.host.state.players.filter(p => p.found).length;
+      }
+      expect(found).toBeGreaterThan(0);
+    });
+  }
 });
