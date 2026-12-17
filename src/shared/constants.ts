@@ -66,7 +66,13 @@ export const MISS_DAMAGE_CHOICES = [0, 5, 10, 20] as const;
 // Chaos mode
 export const CHAOS_FIRST_SECONDS = 20; // into seeking
 export const CHAOS_GAP_SECONDS: [number, number] = [25, 40];
-export const CHAOS_SECONDS = { blackout: 20, sprint: 15, freeShots: 12 } as const;
+export const CHAOS_SECONDS = { blackout: 20, sprint: 15, freeShots: 12, armed: 20 } as const;
+/** Chaos 'armed': hiders get a gun (3 shots) or a knife and can stun the seeker. */
+export const ARMED_GUN_SHOTS = 3;
+export const ARMED_DELAY = 0.8;
+export const STUN_SECONDS = 5;
+/** After a stun ends the seeker cannot be stunned again for this long. */
+export const STUN_GRACE_SECONDS = 2;
 export const CHAOS_SPRINT = 1.6;
 
 // Knife mode

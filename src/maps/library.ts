@@ -1,51 +1,40 @@
 import { MapBuilder } from './build';
 
-// Library (large, 50 x 36): archive closet (seeker), lobby with the front desk,
-// a reading hall, aisles of book stacks, a kids' corner, two study rooms, and a
-// cafe, restrooms and storage along the bottom.
-const b = new MapBuilder('library', 'Library', 50, 36)
-  .room(1, 1, 7, 8, ':')       // archive (seeker)
-  .room(9, 1, 24, 8, '=')      // lobby
-  .room(26, 1, 48, 14, '_')    // reading hall
-  .room(1, 10, 24, 26, '.')    // stacks
-  .room(26, 16, 38, 26, '~')   // kids' corner
-  .room(40, 16, 48, 20, '_')   // study room 1
-  .room(40, 22, 48, 26, '_')   // study room 2
-  .room(1, 28, 20, 34, ',')    // cafe
-  .room(22, 28, 30, 34, ',')   // restrooms
-  .room(32, 28, 48, 34, ':')   // storage
-  .door(8, 4, 'v', '=').door(4, 9, 'h', '.').door(16, 9, 'h', '.').door(25, 4, 'v', '_').door(25, 20, 'v', '~')
-  .door(32, 15, 'h', '~').door(44, 15, 'h', '_').door(39, 24, 'v', '_').door(44, 21, 'h', '_')
-  .door(10, 27, 'h', ',').door(26, 27, 'h', ',').door(36, 27, 'h', ':');
+// Library (36 x 26, 6 rooms): the main stacks, a reading room, the front-desk lobby,
+// a children's corner, the study hall and the archive (seeker).
+const b = new MapBuilder('library', 'Library', 36, 26)
+  .room(1, 1, 17, 13, '$')   // main stacks
+  .room(19, 1, 34, 9, '_')   // reading room
+  .room(19, 11, 34, 15, '=') // front desk lobby
+  .room(1, 15, 11, 24, '~')  // children's corner
+  .room(13, 17, 24, 24, '.') // study hall
+  .room(26, 17, 34, 24, ':') // archive (seeker)
+  .door(18, 4, 'v', '_')     // stacks -> reading room
+  .door(18, 11, 'v', '=')    // stacks -> lobby
+  .door(26, 10, 'h', '=')    // reading room -> lobby
+  .door(5, 14, 'h', '~')     // stacks -> children
+  .door(20, 16, 'h', '.')    // lobby -> study hall
+  .door(30, 16, 'h', ':')    // lobby -> archive
+  .door(12, 20, 'v', '.');   // children -> study hall
 
-// Archive
-b.grid(['box', 'books', 'crate'], 1, 1, 7, 1, 2, 1).p('bookshelf', 1, 8).p('lamp', 7, 8).p('bin', 7, 5);
-// Lobby: front desk, return cart, plants.
-b.p('teacher_desk', 15, 3).p('chair', 16, 2).ps('plant', [[9, 1], [24, 1], [9, 8], [24, 8]]).p('globe', 12, 5)
-  .p('globe', 21, 5).ps('books', [[18, 3], [13, 3]]).p('sofa', 18, 7).p('lamp', 22, 7);
-// Reading hall: long tables with chairs and lamps; row 8 stays clear.
-for (const x of [28, 34, 40]) {
-  b.p('long_table', x, 4).row('chair', x, x + 2, 3).row('chair', x, x + 2, 5).p('lamp', x + 1, 4 - 3);
-  b.p('long_table', x, 11).row('chair', x, x + 2, 10).row('chair', x, x + 2, 12);
-}
-b.edge(26, 1, 48, 14, ['plant', 'globe', 'books', 'vase'], 3, 1);
-// Stacks: rows of shelves with gaps to walk through.
-for (const y of [12, 15, 18, 21, 24]) for (let x = 3; x <= 21; x += 3) b.maybe('bookshelf', x, y);
-b.ps('books', [[5, 13], [11, 16], [17, 19], [8, 22], [14, 25], [20, 13]]).ps('stool', [[2, 14], [23, 17], [2, 23]])
-  .ps('lamp', [[1, 10], [24, 26]]).ps('basket', [[1, 26], [23, 10]]);
-// Kids' corner
-b.p('mat', 28, 18).p('mat', 33, 22).ps('cushion', [[31, 17], [32, 17], [27, 23], [30, 24]]).ps('ball', [[35, 18], [29, 21]])
-  .ps('globe', [[37, 16], [26, 26]]).ps('books', [[38, 21], [31, 26]]).p('bookshelf', 28, 26).p('basket', 38, 16);
-// Study rooms
-b.p('table', 43, 18).ps('chair', [[43, 17], [44, 17], [43, 19], [44, 19]]).p('lamp', 40, 16).p('plant', 48, 20)
-  .p('table', 43, 24).ps('chair', [[43, 23], [44, 23], [43, 25], [44, 25]]).p('lamp', 48, 22).p('books', 40, 26);
-// Cafe
-b.row('counter', 2, 5, 28).p('fridge', 1, 28).p('stove', 6, 28).p('vending', 20, 28)
-  .ps('table', [[4, 31], [9, 31], [14, 31]]).ps('chair', [[4, 30], [5, 30], [9, 32], [10, 32], [14, 30], [15, 30]])
-  .edge(1, 28, 20, 34, ['tray', 'plant', 'bin', 'vase'], 3, 2);
-// Restrooms
-b.ps('toilet', [[22, 28], [24, 28], [28, 28], [30, 28]]).ps('sink', [[22, 34], [30, 34]]).ps('bin', [[25, 34], [27, 34]]);
-// Storage
-b.grid(['box', 'crate', 'books', 'box', 'basket'], 33, 29, 47, 33, 2, 2);
+// Main stacks: four rows of tall shelves with aisles between.
+for (const y of [2, 5, 8, 11]) for (const x of [2, 6, 10, 14]) b.p('tall_shelf', x, y);
+b.ps('book_cart', [[5, 3], [13, 6], [1, 9]]).ps('reading_lamp', [[17, 1], [9, 12]])
+  .edge(1, 1, 17, 13, ['book_cart', 'card_catalog', 'archive_box'], 4, 2);
+// Reading room: round tables, armchairs and lamps.
+b.p('reading_table', 21, 3).p('reading_table', 26, 3).p('reading_table', 31, 3).p('reading_table', 24, 6)
+  .ps('armchair', [[20, 5], [29, 6], [33, 7], [22, 8]]).ps('reading_lamp', [[25, 2], [30, 2], [28, 8]])
+  .edge(19, 1, 34, 9, ['armchair', 'reading_lamp'], 3, 1);
+// Lobby: the front desk, returns carts and the card catalogue.
+b.p('front_desk', 25, 13).ps('card_catalog', [[22, 11], [23, 11], [31, 11]]).ps('book_cart', [[29, 13], [34, 15]]);
+// Children's corner: bean bags, blocks, a rocking horse.
+b.ps('bean_bag', [[3, 17], [7, 17], [3, 21], [8, 22]]).ps('rocking_horse', [[9, 16], [1, 24]])
+  .ps('toy_blocks', [[5, 19], [7, 20]]).edge(1, 15, 11, 24, ['toy_blocks', 'bean_bag', 'rocking_horse'], 3, 1);
+// Study hall: rows of carrels.
+for (const y of [19, 22]) for (let x = 15; x <= 23; x += 2) b.p('carrel', x, y);
+b.ps('reading_lamp', [[24, 17], [13, 24]]);
+// Archive: map cabinets and boxes.
+b.p('map_cabinet', 27, 19).p('map_cabinet', 31, 19).p('map_cabinet', 27, 22).p('map_cabinet', 31, 22)
+  .edge(26, 17, 34, 24, ['archive_box', 'card_catalog'], 2, 1);
 
-export const library = b.done([4, 4], [[30, 8], [32, 8], [34, 8], [36, 8], [38, 8]]);
+export const library = b.done([29, 21], [[9, 7], [12, 10], [23, 8], [8, 19], [18, 18]]);

@@ -6,7 +6,7 @@ import type {
   GameEvent, HostMessage, InputState, MapId, RosterEntry, Settings, SnapPlayer, SnapRound, WireEvent,
 } from '../shared/types';
 import {
-  canFire, canMove, centerOnTile, chaosActive, createMatch, currentMap, disguise, modeOf, player, speedBoost, usesHiderHealth, reload, setConnected, setInput, shoot, speedOf, startMatch, step, stepBody, turning,
+  armedWith, canFire, canMove, centerOnTile, chaosActive, createMatch, currentMap, disguise, modeOf, player, speedBoost, usesHiderHealth, reload, setConnected, setInput, shoot, speedOf, startMatch, step, stepBody, turning,
   type MapResolver, type MatchState,
 } from './world';
 
@@ -239,6 +239,7 @@ export class HostSim {
       ...(this.settings.mode === 'knife' ? { kn: r?.knife ?? 0 } : {}),
       ...(modeOf(s) !== 'classic' ? { mo: modeOf(s) } : {}),
       ...(s.chaos.kind && chaosActive(s, s.chaos.kind) ? { cx: s.chaos.kind, cl: Math.ceil(s.chaos.until - s.now) } : {}),
+      ...(s.now < s.stunnedUntil ? { sn: Math.ceil(s.stunnedUntil - s.now) } : {}),
     };
   }
 
@@ -265,6 +266,8 @@ export class HostSim {
       if (usesHiderHealth(this.state) && p.role === 'hider') sp.hp = p.hp;
       const boost = speedBoost(this.state, p);
       if (boost !== 1 && cooldownFor(p.seat)) sp.sp = boost;
+      const arms = armedWith(this.state, p.seat);
+      if (arms && cooldownFor(p.seat)) { sp.wp = arms.weapon; if (arms.weapon === 'gun') sp.ws = arms.shots; }
       return sp;
     });
   }

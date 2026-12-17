@@ -36,7 +36,7 @@ test('solo play against bots from the start page', async ({ page }) => {
     const s = (window as any).propHunt; const st = s.host.state; const map = st.maps(st.round.map);
     for (let ty = 1; ty < 29; ty++) for (let tx = 1; tx < 39; tx++) {
       const cx = (tx + 0.5) * 32, cy = (ty + 0.5) * 32;
-      if (map.def.grid[ty][tx] === '#' || map.props.some((p: any) => Math.abs(p.x - cx) < 32 && Math.abs(p.y - cy) < 32 && p.type.solid)) continue;
+      if ('#w'.includes(map.def.grid[ty][tx]) || map.props.some((p: any) => Math.abs(p.x - cx) < 32 && Math.abs(p.y - cy) < 32 && p.type.solid)) continue;
       const near = map.props.filter((p: any) => p.type.disguisable && Math.hypot(p.x - cx, p.y - cy) <= 40);
       const kinds = [...new Set(near.map((p: any) => p.type.id))];
       if (kinds.length >= 2 && !map.props.some((p: any) => Math.abs(p.x - cx) < 16 && Math.abs(p.y - cy) < 16)) {

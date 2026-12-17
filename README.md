@@ -11,7 +11,7 @@ A 2D top-down Prop Hunt for 2–6 players, played from a [Game Hub](https://kumo
 - **Seeking** (2/3/5 min): hiders can still move and change disguise, but after each change they must wait 5 seconds before the next (changes while hiding are free). Every 60 seconds each hider whistles, a few seconds apart, and the sound comes from where they are.
 - The seeker starts with 100 health and a 17-round magazine. Hitting a real object costs 5 health; hitting a wall is free. A hit on a hider finds them, and found hiders spectate.
 - Spectators see the whole map at once. If the host ticks **Spectators see the hiders** on the setup screen, spectators also see the remaining hiders outlined in yellow, and the seeker's health and ammo.
-- Sounds also show on screen: when a hider whistles or someone else fires, an arrow at the edge of your view points to where it came from, with a ring at the spot.
+- Sounds also show on screen: when a hider whistles or someone else fires, an arrow around your character points the way it came from. Nothing is drawn where the sound started.
 - The round ends when every hider is found, the timer runs out, or the seeker's health reaches 0. If any hiders are left, everyone's view zooms out to the whole map and the remaining hiders are outlined in red, with their name and the object they were.
 - Points: 1 per hider found and 2 more for finding everyone; 2 to each hider still hidden when time runs out or the seeker's health reaches 0. Highest total after the last round wins.
 
@@ -31,7 +31,7 @@ Pick **Infection** as the mode on the setup screen. Everything above applies, ex
 - **Knife**: the seeker has a knife instead of a gun. It reaches about one tile. Each stab into a real object chips it, and after 12 chips it breaks and the hiders win the round. Misses cost no health.
 - **Health**: hiders have 100 health and each hit does 20, so it takes 5 hits to find someone. Otherwise as Classic.
 - **Revolver**: 6 shots, a 2-second reload and a slower rate of fire, but each bullet goes through every object and every hider in its path until it hits a wall. Hits do 30 (1.5x) of a hider's 100 health. A shot that hits no hider but goes through real objects costs 7.5 health.
-- **Chaos**: Classic plus a random event every 25-40 seconds, starting 20 seconds into seeking: *Blackout* (20 s: the seeker only sees along a flashlight cone where they aim, hiders see a small circle around themselves), *Whistle storm* (every hider whistles at once), *Sprint* (15 s: hiders move 1.6x faster), *Shuffle* (every hider turns into a random object) and *Free shots* (12 s: misses cost nothing and the gun fires twice as fast).
+- **Chaos**: Classic plus a random event every 25-40 seconds, starting 20 seconds into seeking: *Blackout* (20 s: the seeker only sees along a flashlight cone where they aim, hiders see a small circle around themselves), *Whistle storm* (every hider whistles at once), *Sprint* (15 s: hiders move 1.6x faster), *Shuffle* (every hider turns into a random object), *Free shots* (12 s: misses cost nothing and the gun fires twice as fast) and *Armed hiders* (20 s: each hider gets a gun with 3 shots or a knife; clicking fires at the seeker, and a hit stuns the seeker for 5 seconds, then they can't be stunned again for 2 seconds. Real objects and walls stop the shots, and other players only hear the shot and see an arrow, never where it came from).
 
 ## Controls
 

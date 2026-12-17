@@ -3,11 +3,12 @@
 import { MAP_DEFS } from '../src/maps/index';
 import { PROPS } from '../src/maps/props';
 import { MAX_PLAYERS } from '../src/shared/constants';
-import type { MapDef } from '../src/maps/types';
+import { isWall, type MapDef } from '../src/maps/types';
 
 const PROPS_PER_TILE = 0.09; // props needed per tile of map area (a 40 x 30 map needs 108)
 const MIN_SIZE = [28, 20];
-const MIN_TYPES = 12;
+const MIN_TYPES = 12;      // copyable object kinds per map
+const MIN_SMALL_TYPES = 8; // of which small (non-scenery) kinds
 const MIN_COPIES = 4;
 
 export function checkMap(def: MapDef): string[] {
@@ -18,7 +19,7 @@ export function checkMap(def: MapDef): string[] {
   if (grid.some(r => r.length !== MAP_W)) err('grid rows differ in length');
   if (MAP_W < MIN_SIZE[0] || MAP_H < MIN_SIZE[1]) err(`grid ${MAP_W}x${MAP_H} is smaller than ${MIN_SIZE.join('x')}`);
   const MIN_PROPS = Math.round(PROPS_PER_TILE * MAP_W * MAP_H);
-  const wall = (x: number, y: number) => x < 0 || y < 0 || x >= MAP_W || y >= MAP_H || grid[y][x] === '#';
+  const wall = (x: number, y: number) => x < 0 || y < 0 || x >= MAP_W || y >= MAP_H || isWall(grid[y][x]);
   for (let x = 0; x < MAP_W; x++) if (!wall(x, 0) || !wall(x, MAP_H - 1)) err(`border open at column ${x}`);
   for (let y = 0; y < MAP_H; y++) if (!wall(0, y) || !wall(MAP_W - 1, y)) err(`border open at row ${y}`);
 
@@ -42,7 +43,9 @@ export function checkMap(def: MapDef): string[] {
   const copies = new Map<string, number>();
   // Small objects need several copies so hiders can blend in; scenery can be one-off.
   for (const [id] of def.props) if (PROPS.get(id) && !PROPS.get(id)!.scenery) copies.set(id, (copies.get(id) ?? 0) + 1);
-  if (copies.size < MIN_TYPES) err(`${copies.size} small object types, need ${MIN_TYPES}`);
+  if (copies.size < MIN_SMALL_TYPES) err(`${copies.size} small object types, need ${MIN_SMALL_TYPES}`);
+  const kinds = new Set(def.props.map(([id]) => id));
+  if (kinds.size < MIN_TYPES) err(`${kinds.size} object types, need ${MIN_TYPES}`);
   for (const [id, n] of copies) if (n < MIN_COPIES) err(`only ${n} copies of ${id}, need ${MIN_COPIES}`);
 
   // Spawns

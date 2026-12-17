@@ -19,7 +19,7 @@ import {
 } from '../shared/constants';
 import type { GameEvent, InputState, Player } from '../shared/types';
 import type { HostSim } from '../sim/host';
-import { canFire, castShot, chaosActive, currentMap, isInfection, isKnife, magSize, propDistance, speedOf, usesHiderHealth, lineOfSight, player, turning, type CompiledMap, type PropInstance } from '../sim/world';
+import { armedWith, canFire, castShot, chaosActive, currentMap, isInfection, isKnife, magSize, propDistance, speedOf, usesHiderHealth, lineOfSight, player, turning, type CompiledMap, type PropInstance } from '../sim/world';
 import { centerOf, navFor, pathTo, reach, tileOf, walkable, type Nav, type Tile } from './nav';
 
 export const BOT_NAMES = ['Pip', 'Moss', 'Juniper', 'Biscuit', 'Wren', 'Clove', 'Tuck', 'Nell'];
@@ -46,6 +46,7 @@ interface Bot {
   spot?: Tile;
   copyProp?: number;
   roamAt?: number; // while seeking: when to look for a new spot (ms)
+  armedShotAt?: number; // Chaos 'armed': earliest next shot (ms)
   moving: boolean;
   disguiseTryAt: number;
   settleTryAt: number;
@@ -104,6 +105,8 @@ export class BotDriver {
         const bot = this.bots.find(b => b.seat === ev.seat);
         if (bot && this.rng() < 0.5) bot.roamAt = Math.min(bot.roamAt ?? Infinity, this.host.state.now + this.between([1500, 4000]));
       }
+      // A hider's shot or stab (Chaos 'armed') is a noise like a whistle.
+      if (ev.kind === 'hiderShot') this.heard.push({ x: ev.x, y: ev.y });
       if (ev.kind === 'found') for (const bot of this.bots) if (bot.target?.seat === ev.seat) bot.target = undefined;
       // Health and Revolver: a bot that wounded something keeps after it.
       if (ev.kind === 'hit') {
@@ -225,6 +228,16 @@ export class BotDriver {
         && lineOfSight(map, me.x, me.y, s.x, s.y))
       .sort((a, b) => Math.hypot(a.x - me.x, a.y - me.y) - Math.hypot(b.x - me.x, b.y - me.y))[0];
     const seekerSeen = !!seeker;
+    // Chaos 'armed': fire at a seeker who comes close, now and then (about once every 2 s).
+    const arms = armedWith(state, me.seat);
+    if (arms && seeker && seeker.seat === round.seekerSeat && (arms.weapon === 'knife' || arms.shots > 0)) {
+      const dist = Math.hypot(seeker.x - me.x, seeker.y - me.y);
+      const reach = arms.weapon === 'knife' ? KNIFE_RANGE - 8 : 7 * TILE;
+      if (dist <= reach && now >= (bot.armedShotAt ?? 0) && this.rng() < dt / 2) {
+        bot.armedShotAt = now + 1000;
+        this.send(bot, { t: 'shoot', aim: Math.atan2(seeker.y - me.y, seeker.x - me.x), id: Math.floor(now) });
+      }
+    }
     bot.roamAt ??= now + this.between([25000, 70000]);
     if (!bot.moving && now >= bot.roamAt) {
       bot.roamAt = now + this.between([40000, 90000]);

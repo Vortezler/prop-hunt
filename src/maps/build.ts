@@ -3,7 +3,7 @@
 import { MAP_H, MAP_W } from '../shared/constants';
 import type { MapId } from '../shared/types';
 import { propType } from './props';
-import type { MapDef } from './types';
+import { isWall, type MapDef } from './types';
 
 export class MapBuilder {
   private cells: string[][];
@@ -21,7 +21,7 @@ export class MapBuilder {
     return x >= 0 && y >= 0 && x < this.w && y < this.h && set[y * this.w + x] === 1;
   }
 
-  private wall(x: number, y: number) { return x < 0 || y < 0 || x >= this.w || y >= this.h || this.cells[y][x] === '#'; }
+  private wall(x: number, y: number) { return x < 0 || y < 0 || x >= this.w || y >= this.h || isWall(this.cells[y][x]); }
 
   /** Is a footprint all floor and free of other props? */
   free(x: number, y: number, w = 1, h = 1) {

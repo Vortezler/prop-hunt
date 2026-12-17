@@ -3,7 +3,7 @@ import {
   BODY_SIZE, CENTER_RANGE, DISGUISE_COOLDOWN, DISGUISE_RANGE, FIRE_DELAY, FIRE_TOLERANCE, HIDER_SPEED, MAG_SIZE, MISS_COST,
   INFECTION_AMMO, INFECTION_TURN_SECONDS, SCORE_LAST_HIDER, KNIFE_DELAY, KNIFE_DURABILITY, KNIFE_RANGE,
   CHAOS_FIRST_SECONDS, CHAOS_GAP_SECONDS, CHAOS_SECONDS, CHAOS_SPRINT, HIDER_HEALTH, HIT_DAMAGE, LAST_HIDERS,
-  LAST_HIDERS_SPEED, REVOLVER_DELAY, REVOLVER_FACTOR, REVOLVER_MAG, REVOLVER_RELOAD_SECONDS,
+  LAST_HIDERS_SPEED, REVOLVER_DELAY, ARMED_DELAY, ARMED_GUN_SHOTS, STUN_GRACE_SECONDS, STUN_SECONDS, REVOLVER_FACTOR, REVOLVER_MAG, REVOLVER_RELOAD_SECONDS,
   RELOAD_SECONDS, ROUND_END_SECONDS, ROUND_LENGTHS, SCORE_FIND, SCORE_FIND_ALL, SCORE_SURVIVE,
   SEEKER_HEALTH, SEEKER_SPEED, SHOT_RANGE, TILE, WHISTLE_INTERVAL, WHISTLE_STAGGER, MIN_PLAYERS,
 } from '../shared/constants';
@@ -12,7 +12,7 @@ import type {
 } from '../shared/types';
 import { MAP_IDS } from '../shared/types';
 import { propType, type PropType } from '../maps/props';
-import type { MapDef } from '../maps/types';
+import { isWall, type MapDef } from '../maps/types';
 
 // ---------------------------------------------------------------- maps
 
@@ -29,7 +29,7 @@ export function compileMap(def: MapDef): CompiledMap {
   const w = def.grid[0].length;
   const solid = new Uint8Array(w * h);
   def.grid.forEach((row, y) => {
-    for (let x = 0; x < w; x++) solid[y * w + x] = row[x] === '#' ? 1 : 0;
+    for (let x = 0; x < w; x++) solid[y * w + x] = isWall(row[x]) ? 1 : 0;
   });
   const props = def.props.map(([id, tx, ty], index) => {
     const type = propType(id);
@@ -236,6 +236,11 @@ export interface MatchState {
   seekerHp: Record<number, number>;
   /** Chaos: the event running (until when) and when the next one starts (ms). */
   chaos: { kind: ChaosKind | null; until: number; nextAt: number; last: ChaosKind | null };
+  /** Chaos 'armed': each hider's weapon and gun shots left. */
+  armed: Record<number, { weapon: 'gun' | 'knife'; shots: number }>;
+  /** When the seeker's stun ends, and when they can be stunned again (ms). */
+  stunnedUntil: number;
+  stunImmuneUntil: number;
   inputs: Record<number, InputState>;
   whistles: { at: number; seat: number }[];
   /** While seeking: when each hider may change disguise again (ms). */
@@ -262,7 +267,7 @@ export function createMatch(settings: Settings, roster: RosterEntry[], maps: Map
   return {
     now: 0, settings, phase: 'lobby', players, order: [], mapOrder: [], turn: 0, round: null,
     lastShotAt: {}, ammoLeft: {}, turningUntil: {}, seekerHp: {}, inputs: {},
-    chaos: { kind: null, until: 0, nextAt: Infinity, last: null }, whistles: [], disguiseReadyAt: {}, rng: seed | 0, maps,
+    chaos: { kind: null, until: 0, nextAt: Infinity, last: null }, armed: {}, stunnedUntil: 0, stunImmuneUntil: 0, whistles: [], disguiseReadyAt: {}, rng: seed | 0, maps,
   };
 }
 
@@ -323,6 +328,8 @@ function startRound(state: MatchState): GameEvent[] {
   state.turningUntil = {};
   state.seekerHp = {};
   state.chaos = { kind: null, until: 0, nextAt: Infinity, last: null };
+  state.armed = {};
+  state.stunnedUntil = state.stunImmuneUntil = 0;
   state.whistles = [];
   state.disguiseReadyAt = {};
   return [{ kind: 'phase', phase: 'hiding', round: state.turn, result: null }];
@@ -373,6 +380,8 @@ function endRound(state: MatchState, result: Exclude<RoundResult, null>): GameEv
   state.phase = 'roundEnd';
   state.whistles = [];
   state.chaos = { kind: null, until: 0, nextAt: Infinity, last: null };
+  state.armed = {};
+  state.stunnedUntil = state.stunImmuneUntil = 0;
   if (result === 'timer' || result === 'health' || result === 'noAmmo' || result === 'knifeBroke') {
     for (const p of aliveHiders(state)) p.score += SCORE_SURVIVE;
   } else if (result === 'lastHider') {
@@ -410,6 +419,7 @@ export function speedOf(state: MatchState, p: Player) {
 }
 
 export function speedBoost(state: MatchState, p: Player) {
+  if (stunned(state, p.seat)) return 0;
   if (lastHiders(state, p)) return LAST_HIDERS_SPEED;
   if (p.role === 'hider' && chaosActive(state, 'sprint')) return CHAOS_SPRINT;
   return 1;
@@ -478,6 +488,8 @@ export function shoot(state: MatchState, seat: number, aim: number): GameEvent[]
   const knife = isKnife(state);
   const revolver = modeOf(state) === 'revolver';
   if (!round || !seeker || state.phase !== 'seeking' || !seeker.connected) return [];
+  if (seeker.role === 'hider') return hiderShoot(state, seeker, aim);
+  if (stunned(state, seat)) return [];
   if (infection ? seeker.role !== 'seeker' || turning(state, seat) || !canFire(state, seat) : round.seekerSeat !== seat) return [];
   if (!Number.isFinite(aim)) return [];
   if (knife ? round.knife <= 0 : infection ? (state.ammoLeft[seat] ?? 0) <= 0 : round.reloadingUntil > 0 || round.ammo <= 0) return [];
@@ -694,7 +706,7 @@ export function step(state: MatchState, dt: number): GameEvent[] {
 
 // ---------------------------------------------------------------- chaos
 
-const CHAOS_KINDS: ChaosKind[] = ['blackout', 'whistles', 'sprint', 'shuffle', 'freeShots'];
+const CHAOS_KINDS: ChaosKind[] = ['blackout', 'whistles', 'sprint', 'shuffle', 'freeShots', 'armed'];
 
 /** Chaos: end the running event when its time is up, and start a new random one every 25-40 s. */
 function chaosTick(state: MatchState): GameEvent[] {
@@ -723,6 +735,54 @@ export function startChaos(state: MatchState, kind: ChaosKind): GameEvent[] {
   } else {
     c.kind = kind;
     c.until = state.now + CHAOS_SECONDS[kind] * 1000;
+    // Armed: each hider gets a gun or a knife, at random.
+    if (kind === 'armed') {
+      state.armed = {};
+      for (const p of aliveHiders(state)) {
+        state.armed[p.seat] = random(state) < 0.5 ? { weapon: 'gun', shots: ARMED_GUN_SHOTS } : { weapon: 'knife', shots: 0 };
+      }
+    }
+  }
+  return events;
+}
+
+/** Is this player the seeker and stunned right now? */
+export function stunned(state: MatchState, seat: number) {
+  return state.round?.seekerSeat === seat && state.now < state.stunnedUntil;
+}
+
+/** Chaos 'armed': a hider's weapon, while the event runs. */
+export function armedWith(state: MatchState, seat: number) {
+  return chaosActive(state, 'armed') ? state.armed[seat] ?? null : null;
+}
+
+/**
+ * Chaos 'armed': a hider fires (gun, 3 shots) or stabs (knife, arm's reach) at the seeker.
+ * Real objects and walls stop it; a hit stuns the seeker for 5 s. Other players only learn
+ * where the sound came from: no tracer is sent.
+ */
+function hiderShoot(state: MatchState, p: Player, aim: number): GameEvent[] {
+  const arms = armedWith(state, p.seat);
+  const round = state.round!;
+  if (!arms || p.found || !Number.isFinite(aim)) return [];
+  if (arms.weapon === 'gun' && arms.shots <= 0) return [];
+  if (state.now - (state.lastShotAt[p.seat] ?? -Infinity) < (ARMED_DELAY - FIRE_TOLERANCE) * 1000) return [];
+  state.lastShotAt[p.seat] = state.now;
+  if (arms.weapon === 'gun') arms.shots--;
+  const map = state.maps(round.map);
+  const seeker = player(state, round.seekerSeat);
+  const range = arms.weapon === 'knife' ? KNIFE_RANGE : SHOT_RANGE;
+  let hit = false;
+  if (seeker?.connected) {
+    const t = rayBox(p.x, p.y, Math.cos(aim), Math.sin(aim), seeker.x, seeker.y, BODY_SIZE / 2, BODY_SIZE / 2);
+    const blocked = castShot(map, [], p.seat, p.x, p.y, aim, range).t; // walls and real objects
+    hit = t !== null && t <= range && t < blocked;
+  }
+  const events: GameEvent[] = [{ kind: 'hiderShot', seat: p.seat, x: p.x, y: p.y, weapon: arms.weapon, hit }];
+  if (hit && state.now >= state.stunImmuneUntil) {
+    state.stunnedUntil = state.now + STUN_SECONDS * 1000;
+    state.stunImmuneUntil = state.stunnedUntil + STUN_GRACE_SECONDS * 1000;
+    events.push({ kind: 'stun', seat: round.seekerSeat, by: p.seat, ms: STUN_SECONDS * 1000 });
   }
   return events;
 }

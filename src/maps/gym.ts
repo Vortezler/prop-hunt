@@ -1,36 +1,34 @@
 import { MapBuilder } from './build';
 
-// Gym (medium, 48 x 32): an equipment room (seeker), a full basketball court,
-// two locker rooms, a weights and mats hall and a lobby cafe.
-const b = new MapBuilder('gym', 'Gym', 48, 32)
-  .room(1, 1, 8, 6, ':')       // equipment room (seeker)
-  .room(10, 1, 46, 16, '.')    // court
-  .room(1, 8, 8, 16, ',')      // locker room A
-  .room(1, 18, 22, 30, ':')    // weights and mats
-  .room(24, 18, 32, 30, ',')   // locker room B
-  .room(34, 18, 46, 30, '=')   // lobby cafe
-  .door(9, 3, 'v', '.').door(4, 7, 'h', ',').door(9, 12, 'v', '.').door(4, 17, 'h', ':')
-  .door(14, 17, 'h', ':').door(27, 17, 'h', ',').door(40, 17, 'h', '=').door(23, 24, 'v', ',').door(33, 24, 'v', '=');
+// Gym (36 x 24, 5 rooms): the weight room, a cardio floor, the boxing room, the pool
+// and the showers (seeker).
+const b = new MapBuilder('gym', 'Gym', 36, 24)
+  .room(1, 1, 14, 11, '&')   // weight room
+  .room(16, 1, 34, 8, '=')   // cardio
+  .room(16, 10, 25, 22, '.') // boxing
+  .room(27, 10, 34, 22, 'p') // pool deck
+  .room(29, 12, 33, 20, 'w') // the pool
+  .room(1, 13, 14, 22, ',')  // showers (seeker)
+  .door(15, 4, 'v', '&')     // weights -> cardio
+  .door(6, 12, 'h', ',')     // weights -> showers
+  .door(20, 9, 'h', '.')     // cardio -> boxing
+  .door(30, 9, 'h', 'p')     // cardio -> pool
+  .door(26, 15, 'v', 'p')    // boxing -> pool
+  .door(15, 17, 'v', ',');   // showers -> boxing
 
-// Equipment room
-b.grid(['ball', 'cone', 'box', 'ball'], 1, 1, 8, 1, 1, 1).p('crate', 1, 6).p('basket', 8, 6).p('bucket', 8, 3);
-// Court: hoops at both ends, benches (stools) along the sides, cones on the half line.
-b.p('hoop', 27, 1).p('hoop', 27, 16).ps('cone', [[28, 6], [28, 11]]).ps('ball', [[20, 4], [36, 13], [15, 12], [41, 5]])
-  .edge(10, 1, 46, 16, ['stool', 'ball', 'bin', 'stool', 'backpack', 'cone'], 2, 1);
-// Locker room A
-b.col('lockers', 1, 8, 15, 2).ps('stool', [[5, 10], [5, 12], [5, 14]]).p('bin', 8, 16).p('backpack', 8, 8).p('basket', 7, 16);
-// Weights and mats hall
-b.p('mat', 3, 20).p('mat', 6, 20).p('mat', 9, 20).p('mat', 3, 26).p('mat', 6, 26)
-  .ps('drum', [[14, 20], [16, 20], [18, 20], [14, 23], [16, 23], [18, 23]])
-  .ps('tire', [[13, 27], [15, 27], [17, 27], [19, 27]]).p('workbench', 11, 25)
-  .edge(1, 18, 22, 30, ['ball', 'fan', 'bucket', 'backpack'], 3, 1);
-// Locker room B
-b.col('lockers', 31, 19, 29, 2).ps('stool', [[27, 20], [27, 23], [27, 26]]).p('toilet', 24, 30).p('sink', 25, 30)
-  .p('bin', 24, 18).p('basket', 29, 30).p('backpack', 30, 20);
-// Lobby cafe
-b.p('vending', 46, 18).p('vending', 45, 18).row('counter', 36, 39, 18).p('fridge', 40, 18)
-  .p('table', 37, 22).p('table', 42, 22).p('table', 37, 27).p('table', 42, 27)
-  .ps('chair', [[37, 21], [38, 21], [42, 21], [43, 21], [37, 28], [38, 28], [42, 28], [43, 28]])
-  .edge(34, 18, 46, 30, ['plant', 'bin', 'tray', 'plant', 'lamp'], 2, 1);
+// Weight room: benches in two rows, free weights on the floor.
+for (const y of [2, 6]) for (const x of [2, 6, 10]) b.p('bench_press', x, y);
+b.ps('kettlebell', [[4, 9], [9, 9]]).ps('dumbbell', [[2, 4], [11, 4], [7, 9]])
+  .edge(1, 1, 14, 11, ['dumbbell', 'kettlebell', 'weight_plate', 'medicine_ball'], 2, 1);
+// Cardio: a row of treadmills, a row of bikes.
+for (let x = 18; x <= 32; x += 2) b.p('treadmill', x, 2).p('exercise_bike', x, 6);
+// Boxing: heavy bags, balls and mats of equipment.
+b.ps('punching_bag', [[18, 13], [23, 13], [18, 19], [23, 19]]).ps('medicine_ball', [[20, 16], [22, 21]])
+  .edge(16, 10, 25, 22, ['medicine_ball', 'yoga_ball', 'gym_bag', 'kettlebell'], 2, 1);
+// Pool: loungers on the deck, floats and towels.
+b.p('lounger', 27, 13).p('lounger', 27, 17).ps('pool_float', [[28, 21], [34, 11]]).ps('towel_stack', [[34, 21], [27, 11]]);
+// Showers: stalls along the back wall, benches of bags and towels.
+b.row('shower', 2, 12, 22, 2).ps('towel_stack', [[1, 14], [10, 15]]).ps('gym_bag', [[3, 17], [9, 18]])
+  .edge(1, 13, 14, 22, ['towel_stack', 'gym_bag', 'yoga_ball'], 3);
 
-export const gym = b.done([4, 3], [[20, 8], [22, 8], [24, 8], [26, 8], [30, 8]]);
+export const gym = b.done([4, 16], [[8, 8], [24, 8], [21, 15], [27, 12], [10, 17]]);

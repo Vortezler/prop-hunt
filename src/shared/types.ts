@@ -8,7 +8,7 @@ export type RoundLength = 'short' | 'normal' | 'long';
 export type Phase = 'lobby' | 'hiding' | 'seeking' | 'roundEnd' | 'matchEnd';
 export type Role = 'seeker' | 'hider';
 export type GameMode = 'classic' | 'infection' | 'knife' | 'health' | 'revolver' | 'chaos';
-export type ChaosKind = 'blackout' | 'whistles' | 'sprint' | 'shuffle' | 'freeShots';
+export type ChaosKind = 'blackout' | 'whistles' | 'sprint' | 'shuffle' | 'freeShots' | 'armed';
 export type RoundResult = 'allFound' | 'timer' | 'health' | 'seekerLeft' | 'hidersLeft' | 'lastHider' | 'noAmmo' | 'knifeBroke' | null;
 
 /** mode is optional so older settings objects (and the hub) still mean Classic. */
@@ -49,6 +49,9 @@ export type GameEvent =
   | { kind: 'found'; seat: number; by: number }
   | { kind: 'hit'; seat: number; by: number; hp: number } // a hider hurt but not yet found
   | { kind: 'chaos'; event: ChaosKind }
+  // Chaos 'armed': a hider fired or stabbed. Only where the sound came from, never a tracer.
+  | { kind: 'hiderShot'; seat: number; x: number; y: number; weapon: 'gun' | 'knife'; hit: boolean }
+  | { kind: 'stun'; seat: number; by: number; ms: number }
   | { kind: 'whistle'; seat: number; x: number; y: number }
   | { kind: 'phase'; phase: Phase; round: number; result: RoundResult }
   | { kind: 'reload'; seat: number };
@@ -72,6 +75,8 @@ export interface SnapPlayer {
   hp?: number; // Health and Revolver modes: this hider's health
   sp?: number; // speed multiplier when not 1 (boosts and Chaos sprints), for movement prediction
   tu?: 1; // Infection: just infected, cannot move or shoot yet
+  wp?: 'gun' | 'knife'; // Chaos 'armed': this hider's weapon (owner only)
+  ws?: number; // Chaos 'armed': gun shots left (owner only)
 }
 export interface SnapRound {
   i: number; m: MapId; p: Phase; left: number; hp: number; ammo: number; rl: number; res: RoundResult;
@@ -82,6 +87,7 @@ export interface SnapRound {
   mo?: GameMode; // the mode, when not Classic
   cx?: ChaosKind; // Chaos: the event running now
   cl?: number; // Chaos: ms left of it
+  sn?: number; // ms the seeker is still stunned
 }
 
 // host -> guest

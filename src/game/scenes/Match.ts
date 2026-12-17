@@ -189,7 +189,7 @@ export class Match extends Phaser.Scene {
     client.noteShot(now);
     this.session.sendAction({ t: 'shoot', aim, id: Math.floor(now) });
     // Muzzle flash right away; the host's shot event draws the real tracer.
-    if (!client.knife) this.tracers.push({ x1: sx, y1: sy, x2: sx + Math.cos(aim) * 22, y2: sy + Math.sin(aim) * 22, hit: 'flash', until: now + 60 });
+    if (!client.knife && client.me()?.wp !== 'knife') this.tracers.push({ x1: sx, y1: sy, x2: sx + Math.cos(aim) * 22, y2: sy + Math.sin(aim) * 22, hit: 'flash', until: now + 60 });
   }
 
   update(_time: number, deltaMs: number) {
@@ -252,6 +252,10 @@ export class Match extends Phaser.Scene {
       const current = me?.d ? propType(me.d).name : null;
       hint = this.target ? `Press E to copy: ${this.target.type.name}` + (current ? ` (now: ${current})` : '')
         : current ? `Disguised as ${current}. Find another object to switch.` : 'Walk up to any object and press E to copy it.';
+    } else if (client.phase === 'seeking' && hider && me?.wp) {
+      hint = me.wp === 'knife' ? 'Armed with a knife: click to stab the seeker within a tile. A hit stuns them for 5 s.'
+        : (me.ws ?? 0) > 0 ? `Armed with a gun (${me.ws} shots): click to shoot the seeker. A hit stuns them for 5 s.`
+        : 'Out of shots. Stay hidden.';
     } else if (client.phase === 'seeking' && hider && me?.d) {
       const current = propType(me.d).name;
       hint = !this.target ? `You are a ${current}. Blend in, or walk up to another object to switch.`
@@ -259,7 +263,8 @@ export class Match extends Phaser.Scene {
         : `Press E to copy: ${this.target.type.name} (now: ${current})`;
     }
     else if (client.phase === 'seeking' && client.isSeeker()) {
-      if (client.knife) hint = 'Click to stab (about a tile of reach) · Stabbing a real object chips the knife';
+      if ((client.round?.sn ?? 0) > 0) hint = `Stunned by a hider! ${Math.ceil(client.round!.sn! / 1000)} s`;
+      else if (client.knife) hint = 'Click to stab (about a tile of reach) · Stabbing a real object chips the knife';
       else if (client.mode === 'revolver') hint = 'Click to shoot: the bullet goes through everything to the next wall · R to reload';
       else if (client.mode === 'health') hint = 'Click to shoot · Hiders take 5 hits to find · R to reload';
       else if (!client.infection) hint = 'Click to shoot · R to reload · Hitting a real object costs 5 health';
@@ -425,9 +430,8 @@ export class Match extends Phaser.Scene {
     for (const c of this.cues) {
       const life = (c.until - now) / CUE_MS; // 1 -> 0
       const alpha = Math.min(1, life * 2);
-      // Ring at the source, growing as it fades.
-      g.lineStyle(3 * s, c.color, alpha * 0.8);
-      g.strokeCircle(c.x, c.y, (14 + (1 - life) * 30) * s);
+      // Only an arrow around your own character: nothing is drawn at the source, which
+      // would point straight at a hider.
       const dx = c.x - mx, dy = c.y - my;
       const dist = Math.hypot(dx, dy);
       if (overview || dist < 40) continue; // the whole map is on screen, or it is right here
@@ -543,6 +547,16 @@ export class Match extends Phaser.Scene {
           else if (client.me()?.r === 0) this.session.overlay.showToast(`${name} was hit (${ev.hp} health)`, 1500);
           break;
         }
+        case 'hiderShot':
+          // Only a sound and an arrow: nothing is drawn where the hider is.
+          if (ev.weapon === 'gun') playShot(listener, ev.x, ev.y); else playStab(listener, ev.x, ev.y);
+          if (ev.seat !== client.seat) this.cue(ev.x, ev.y, 0xff7a5c);
+          break;
+        case 'stun':
+          if (ev.seat === client.seat) this.session.overlay.showToast('A hider got you! Stunned for 5 s', 2500);
+          else if (ev.by === client.seat) this.session.overlay.showToast('You stunned the seeker!', 2000);
+          else this.session.overlay.showToast('The seeker was stunned', 1500);
+          break;
         case 'chaos': {
           const [title, text] = CHAOS_TEXT[ev.event];
           this.session.overlay.showToast(`Chaos: ${title}! ${text}`, 3500);

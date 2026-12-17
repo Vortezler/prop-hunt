@@ -84,7 +84,7 @@ test('three tabs play a full Rotate match: found, survive, and health rounds', a
   await host(a, `(() => {
     const s = window.propHunt; const st = s.host.state; const seeker = st.players.find(p => p.seat === 3);
     const map = st.maps(st.round.map);
-    const free = (x, y) => map.def.grid[y][x] !== '#' && !map.props.some(q => Math.floor(q.x / 32) === x && Math.floor(q.y / 32) === y);
+    const free = (x, y) => !'#w'.includes(map.def.grid[y][x]) && !map.props.some(q => Math.floor(q.x / 32) === x && Math.floor(q.y / 32) === y);
     const crate = map.props.find(p => p.type.w === 1 && p.type.h === 1 && free(Math.floor(p.x / 32) - 1, Math.floor(p.y / 32)));
     seeker.x = crate.x - 32; seeker.y = crate.y;
     for (const p of st.players) if (p.seat !== 3) { p.x = 50 * 32; p.y = 0; }

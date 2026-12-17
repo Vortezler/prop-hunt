@@ -674,3 +674,54 @@ describe('chaos mode', () => {
     expect([player(state, 2)!.disguise, player(state, 3)!.disguise]).not.toEqual(before);
   });
 });
+
+describe('chaos: armed hiders', () => {
+  function armed() {
+    const state = match(3, { map: 'house', length: 'long', mode: 'chaos' });
+    toSeeking(state);
+    place(state, 1, 5, 2); place(state, 2, 7, 2); place(state, 3, 1, 8);
+    startChaos(state, 'armed');
+    state.armed[2] = { weapon: 'gun', shots: 3 };
+    state.armed[3] = { weapon: 'knife', shots: 0 };
+    return state;
+  }
+
+  it('a hider shot stuns the seeker for 5 s: no moving, no shooting, then a short grace', () => {
+    const state = armed();
+    const events = shoot(state, 2, Math.PI);
+    expect(events[0]).toMatchObject({ kind: 'hiderShot', seat: 2, weapon: 'gun', hit: true });
+    expect(events[1]).toMatchObject({ kind: 'stun', seat: 1, by: 2 });
+    expect(events.some(e => e.kind === 'shot')).toBe(false); // no tracer from the hider
+    expect(speedOf(state, player(state, 1)!)).toBe(0);
+    expect(shoot(state, 1, 0)).toEqual([]);
+    run(state, 1);
+    expect(shoot(state, 2, Math.PI).some(e => e.kind === 'stun')).toBe(false); // already stunned
+    run(state, 4.1);
+    expect(speedOf(state, player(state, 1)!)).toBe(150);
+    run(state, 0.5);
+    expect(shoot(state, 2, Math.PI).some(e => e.kind === 'stun')).toBe(false); // grace after a stun
+    expect(state.armed[2].shots).toBe(0);
+    run(state, 2);
+    expect(shoot(state, 2, Math.PI)).toEqual([]); // out of shots
+  });
+
+  it('a knife only reaches a tile; real objects stop a shot', () => {
+    const state = armed();
+    const aim = Math.atan2(player(state, 1)!.y - player(state, 3)!.y, player(state, 1)!.x - player(state, 3)!.x);
+    expect(shoot(state, 3, aim)[0]).toMatchObject({ weapon: 'knife', hit: false });
+    place(state, 3, 4, 2);
+    run(state, 1);
+    expect(shoot(state, 3, 0).some(e => e.kind === 'stun')).toBe(true);
+    // Gun through the box at 10,2: blocked.
+    const s2 = armed();
+    place(s2, 1, 11, 2); place(s2, 2, 8, 2);
+    expect(shoot(s2, 2, 0)[0]).toMatchObject({ hit: false });
+  });
+
+  it('hiders cannot fire outside the event', () => {
+    const state = match(3, { map: 'house', length: 'long', mode: 'chaos' });
+    toSeeking(state);
+    place(state, 1, 5, 2); place(state, 2, 7, 2);
+    expect(shoot(state, 2, Math.PI)).toEqual([]);
+  });
+});

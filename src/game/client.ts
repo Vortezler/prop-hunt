@@ -1,6 +1,6 @@
 // Client-side view of a match: own-movement prediction with reconciliation,
 // interpolation of everyone else, and event de-duplication. No Phaser here.
-import { FIRE_DELAY, INFECTION_AMMO, KNIFE_DELAY, KNIFE_DURABILITY, REVOLVER_DELAY, REVOLVER_MAG, INTERP_DELAY_MS, MAG_SIZE, RELAY_INTERP_DELAY_MS, TICK_HZ } from '../shared/constants';
+import { ARMED_DELAY, FIRE_DELAY, INFECTION_AMMO, KNIFE_DELAY, KNIFE_DURABILITY, REVOLVER_DELAY, REVOLVER_MAG, INTERP_DELAY_MS, MAG_SIZE, RELAY_INTERP_DELAY_MS, TICK_HZ } from '../shared/constants';
 import type {
   GameMode, HostMessage, InputState, MapId, Phase, Settings, SnapPlayer, SnapRound, WireEvent,
 } from '../shared/types';
@@ -213,7 +213,13 @@ export class GameClient {
   canShoot(now: number) {
     const r = this.round;
     const me = this.me();
-    if (!r || this.phase !== 'seeking' || !this.isSeeker()) return false;
+    if (!r || this.phase !== 'seeking') return false;
+    // Chaos 'armed': a hider with a weapon may fire or stab at the seeker.
+    if (!this.isSeeker()) {
+      if (!me?.wp || me.f || now - this.lastShotAt < ARMED_DELAY * 1000) return false;
+      return me.wp === 'knife' || (me.ws ?? 0) > 0;
+    }
+    if ((r.sn ?? 0) > 0) return false; // stunned
     const delay = r.kn !== undefined ? KNIFE_DELAY : this.mode === 'revolver' ? REVOLVER_DELAY : FIRE_DELAY;
     if (now - this.lastShotAt < delay * (r.cx === 'freeShots' ? 0.5 : 1) * 1000) return false;
     if (r.kn !== undefined) return r.kn > 0;
@@ -225,6 +231,7 @@ export class GameClient {
   noteShot(now: number) {
     this.lastShotAt = now;
     const me = this.me();
+    if (me?.wp) { if (me.wp === 'gun' && me.ws) me.ws--; return; } // an armed hider
     if (this.round?.kn !== undefined) return; // a stab uses no ammo; durability comes from the host
     if (this.round?.inf) { if (me && me.am) me.am--; }
     else if (this.round) {

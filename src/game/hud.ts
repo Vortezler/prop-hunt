@@ -43,6 +43,7 @@ export const CHAOS_TEXT: Record<ChaosKind, [string, string]> = {
   sprint: ['Sprint', 'Hiders run faster for a while.'],
   shuffle: ['Shuffle', 'Every hider turned into a random object!'],
   freeShots: ['Free shots', 'Misses cost the seeker nothing, and the gun fires twice as fast.'],
+  armed: ['Armed hiders', 'Hiders have guns and knives: a hit stuns the seeker for 5 s.'],
 };
 const setupNote = (mode: GameMode) => mode === 'infection'
   ? 'Everyone takes one turn as the first seeker. Found hiders become seekers; each seeker has 20 bullets. The last hider standing wins.'

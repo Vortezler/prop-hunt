@@ -1,55 +1,45 @@
 import { MapBuilder } from './build';
 
-// Hotel (huge, 64 x 42): a luggage room (seeker), grand lobby, restaurant and
-// kitchen on top; a carpeted corridor and five guest rooms; a side hall to the
-// lower corridor; and a pool deck, fitness room and laundry at the bottom.
-const b = new MapBuilder('hotel', 'Hotel', 64, 42)
-  .room(1, 1, 8, 12, ':')      // luggage room (seeker)
-  .room(10, 1, 34, 12, '.')    // lobby
-  .room(14, 4, 30, 9, '~')     // lobby rug
-  .room(36, 1, 52, 12, '=')    // restaurant
-  .room(54, 1, 62, 12, ',')    // kitchen
-  .room(1, 14, 62, 17, '_')    // upper corridor
-  .room(56, 18, 62, 29, '_')   // side hall
-  .room(1, 30, 62, 32, '_')    // lower corridor
-  .room(1, 34, 30, 40, '"')    // pool deck
-  .room(6, 35, 25, 39, ',')    // pool tiles
-  .room(32, 34, 46, 40, ':')   // fitness room
-  .room(48, 34, 62, 40, ',')   // laundry
-  .door(9, 6, 'v', '.').door(4, 13, 'h', '_').door(20, 13, 'h', '_').door(35, 6, 'v', '=').door(44, 13, 'h', '_')
-  .door(53, 6, 'v', ',').door(58, 13, 'h', '_').door(14, 33, 'h', '"').door(38, 33, 'h', ':').door(54, 33, 'h', ',');
-const rooms: [number, number][] = [[1, 10], [12, 21], [23, 32], [34, 43], [45, 54]];
-rooms.forEach(([x0, x1], i) => b.room(x0, 19, x1, 28, i % 2 ? '_' : '.').door(x0 + 4, 18, 'h', '_'));
+// Hotel (42 x 28, 6 rooms): the grand lobby, a ballroom, the presidential suite
+// (seeker), the spa, the casino and the gift shop.
+const b = new MapBuilder('hotel', 'Hotel', 42, 28)
+  .room(1, 1, 16, 12, '*')   // grand lobby
+  .room(18, 1, 40, 12, '.')  // ballroom
+  .room(1, 14, 12, 26, '_')  // presidential suite (seeker)
+  .room(14, 14, 24, 26, 'p') // spa
+  .room(26, 14, 40, 20, 'r') // casino
+  .room(26, 22, 40, 26, ',') // gift shop
+  .door(17, 5, 'v', '.')     // lobby -> ballroom
+  .door(6, 13, 'h', '_')     // lobby -> suite
+  .door(14, 13, 'h', 'p')    // lobby -> spa
+  .door(32, 13, 'h', 'r')    // ballroom -> casino
+  .door(25, 17, 'v', 'r')    // spa -> casino
+  .door(32, 21, 'h', ',')    // casino -> gift shop
+  .door(13, 20, 'v', 'p');   // suite -> spa
 
-// Luggage room
-b.edge(1, 1, 8, 12, ['backpack', 'box', 'basket', 'crate', 'backpack'], 2);
-// Lobby: reception, sofas on the rug, piano, plants and lamps.
-b.row('counter', 14, 19, 1).p('teacher_desk', 20, 1).p('piano', 31, 2).p('sofa', 16, 5).p('sofa', 24, 5)
-  .p('sofa', 16, 8).p('sofa', 24, 8).p('table', 21, 6).ps('vase', [[20, 6], [23, 6]])
-  .edge(10, 1, 34, 12, ['plant', 'lamp', 'vase', 'plant', 'side_table'], 2, 1);
-// Restaurant: tables for four.
-for (const [x, y] of [[38, 3], [43, 3], [48, 3], [38, 8], [43, 8], [48, 8]] as [number, number][]) {
-  b.p('table', x, y).p('chair', x, y - 1).p('chair', x + 1, y - 1).p('chair', x, y + 1).p('chair', x + 1, y + 1);
+// Grand lobby: the reception desk, luggage carts, flowers and candelabras.
+b.p('reception_desk', 6, 2).ps('luggage_cart', [[2, 2], [12, 2], [2, 9]]).ps('bouquet', [[1, 5], [16, 1], [10, 9]])
+  .ps('candelabra', [[5, 2], [9, 2], [16, 10]]).ps('suitcase', [[3, 2], [11, 2], [13, 7]])
+  .edge(1, 1, 16, 12, ['bouquet', 'suitcase', 'candelabra'], 3, 1);
+// Ballroom: banquet tables with chairs, the grand piano by the dance floor.
+for (const y of [3, 8]) for (const x of [20, 25, 30]) {
+  b.p('banquet_table', x, y).ps('banquet_chair', [[x - 1, y], [x + 2, y + 1], [x, y - 1], [x + 1, y + 2]]);
 }
-b.edge(36, 1, 52, 12, ['plant', 'tray', 'lamp'], 3, 1);
-// Kitchen
-b.row('counter', 54, 56, 1).p('stove', 57, 1).p('stove', 58, 1).p('sink', 59, 1).p('fridge', 61, 1).p('fridge', 62, 1)
-  .p('long_table', 57, 6).edge(54, 1, 62, 12, ['tray', 'bucket', 'bin', 'box'], 2, 1);
-// Guest rooms: bed, wardrobe, bathtub, and a writing desk.
-rooms.forEach(([x0, x1], i) => {
-  b.p('bed', x0, i % 2 ? 23 : 26).p('wardrobe', x1 - 1, 19).p('bathtub', x1 - 1, 28).p('toilet', x1 - 3, 28)
-    .p('desk', x0 + 1, 19).p('chair', x0 + 1, 20)
-    .edge(x0, 19, x1, 28, [['lamp', 'side_table', 'plant', 'backpack'], ['vase', 'lamp', 'cushion', 'basket']][i % 2], 2, i % 2);
-});
-// Corridors
-b.edge(1, 14, 62, 17, ['plant', 'side_table', 'vase', 'plant', 'lamp'], 4, 2).edge(56, 18, 62, 29, ['plant', 'bin'], 3)
-  .edge(1, 30, 62, 32, ['plant', 'bin', 'box', 'plant'], 5, 2);
-// Pool deck: loungers (cushions), plants, a towel basket.
-b.edge(1, 34, 30, 40, ['plant', 'cushion', 'cushion', 'side_table', 'basket'], 2, 1).ps('ball', [[12, 37], [19, 36]]);
-// Fitness room
-b.p('mat', 34, 36).p('mat', 38, 36).ps('drum', [[42, 35], [44, 35], [42, 38], [44, 38]])
-  .edge(32, 34, 46, 40, ['ball', 'fan', 'bin'], 3, 2);
-// Laundry
-b.row('counter', 50, 55, 40).grid(['basket', 'bucket', 'box'], 49, 35, 61, 38, 3, 3);
+b.p('grand_piano', 36, 2).ps('candelabra', [[40, 1], [34, 1], [40, 11]]).ps('champagne_bucket', [[35, 7], [38, 9]])
+  .edge(18, 1, 40, 12, ['banquet_chair', 'candelabra', 'champagne_bucket'], 3, 1);
+// Presidential suite: the king bed, champagne, luggage.
+b.p('king_bed', 2, 15).p('king_bed', 8, 15).ps('champagne_bucket', [[4, 15], [10, 18]]).ps('bouquet', [[1, 18], [12, 15]])
+  .ps('suitcase', [[3, 22], [9, 23]]).p('luggage_cart', 1, 26)
+  .edge(1, 14, 12, 26, ['suitcase', 'champagne_bucket', 'bouquet'], 3, 1);
+// Spa: hot tubs and massage tables.
+b.p('hot_tub', 16, 16).p('hot_tub', 21, 16).p('massage_table', 16, 21).p('massage_table', 19, 21).p('massage_table', 22, 21)
+  .ps('bouquet', [[24, 14], [14, 26]]).ps('candelabra', [[18, 25], [24, 26]])
+  .edge(14, 14, 24, 26, ['bouquet', 'champagne_bucket'], 3, 1);
+// Casino: card tables, roulette, slot machines on the walls.
+b.p('card_table', 28, 16).p('card_table', 28, 19).p('roulette', 35, 17).ps('slot_machine', [[27, 14], [29, 14], [36, 14], [38, 14], [40, 16], [40, 19]])
+  .ps('chips', [[31, 17], [34, 19], [37, 15]]).edge(26, 14, 40, 20, ['slot_machine', 'chips'], 3, 1);
+// Gift shop: postcard racks and souvenirs.
+b.ps('postcard_rack', [[28, 24], [31, 24], [35, 24], [38, 24]]).ps('bouquet', [[26, 26], [40, 22]])
+  .edge(26, 22, 40, 26, ['postcard_rack', 'suitcase', 'chips'], 3, 1);
 
-export const hotel = b.done([4, 5], [[24, 15], [26, 15], [28, 15], [30, 15], [32, 15]]);
+export const hotel = b.done([6, 24], [[12, 6], [28, 6], [19, 19], [33, 15], [30, 19]]);

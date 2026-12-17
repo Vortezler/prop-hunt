@@ -3,6 +3,7 @@
 // Run: npm run sprites
 import { readFileSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
 import { PNG } from 'pngjs';
+import { NEW_ART, NEW_FLOORS, NEW_KENNEY, Pen } from './new-art';
 
 const OUT = 'public/assets';
 type Img = { w: number; h: number; data: Uint8Array };
@@ -378,6 +379,8 @@ const props: Record<string, () => Img> = {
   workbench: () => art(drawn.workbench),
   hoop: () => art(drawn.hoop),
   mat,
+  ...NEW_ART,
+  ...Object.fromEntries(Object.entries(NEW_KENNEY).map(([id, [sheet, w, h, cells]]) => [id, () => tiles(sheet, w, h, cells)])),
 };
 
 const floors: Record<string, () => Img> = {
@@ -389,6 +392,7 @@ const floors: Record<string, () => Img> = {
   lino: () => one('city', 0, 19),
   rug: rug,
   wall,
+  ...Object.fromEntries(Object.entries(NEW_FLOORS).map(([id, draw]) => [id, () => { const p = new Pen(16, 16); draw(p); return p.img; }])),
 };
 
 const characters = [
@@ -406,12 +410,29 @@ function save(name: string, img: Img) {
   writeFileSync(`${OUT}/${name}.png`, PNG.sync.write(png));
 }
 
+// Everything goes into one sprite sheet (sprites.png + sprites.json): loading ~230 small
+// files one by one took seconds. Shelf packing, widest first, 1 px apart.
+const all: [string, Img][] = [
+  ...Object.entries(props).map(([id, make]) => ['prop-' + id, make()] as [string, Img]),
+  ...Object.entries(floors).map(([id, make]) => ['floor-' + id, make()] as [string, Img]),
+  ...characters.map((img, i) => ['player' + i, img] as [string, Img]),
+  ['pistol', art(drawn.pistol)],
+];
+all.sort((a, b) => b[1].h - a[1].h || b[1].w - a[1].w);
+const SHEET_W = 1024;
+const frames: Record<string, [number, number, number, number]> = {};
+let x = 0, y = 0, rowH = 0;
+for (const [key, img] of all) {
+  if (x + img.w > SHEET_W) { x = 0; y += rowH + 1; rowH = 0; }
+  frames[key] = [x, y, img.w, img.h];
+  x += img.w + 1;
+  rowH = Math.max(rowH, img.h);
+}
+const sheet = blank(SHEET_W, y + rowH);
+for (const [key, img] of all) blit(sheet, img, 0, 0, img.w, img.h, frames[key][0], frames[key][1]);
+
 rmSync(OUT, { recursive: true, force: true });
-mkdirSync(`${OUT}/props`, { recursive: true });
-mkdirSync(`${OUT}/floors`, { recursive: true });
-mkdirSync(`${OUT}/chars`, { recursive: true });
-for (const [id, make] of Object.entries(props)) save(`props/${id}`, make());
-for (const [id, make] of Object.entries(floors)) save(`floors/${id}`, make());
-characters.forEach((img, i) => save(`chars/player${i}`, img));
-save('pistol', art(drawn.pistol));
-console.log(`Wrote ${Object.keys(props).length} props, ${Object.keys(floors).length} floors, ${characters.length} characters.`);
+mkdirSync(OUT, { recursive: true });
+save('sprites', sheet);
+writeFileSync(`${OUT}/sprites.json`, JSON.stringify(frames));
+console.log(`Wrote ${Object.keys(props).length} props, ${Object.keys(floors).length} floors, ${characters.length} characters into a ${SHEET_W}x${sheet.h} sheet.`);
